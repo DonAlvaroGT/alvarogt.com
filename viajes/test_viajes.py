@@ -3,6 +3,8 @@ import unittest
 from pathlib import Path
 
 HTML = (Path(__file__).resolve().parent / "index.html").read_text(encoding="utf-8")
+LOGIC = (Path(__file__).resolve().parent / "logic.mjs").read_text(encoding="utf-8")
+SRC = HTML + "\n" + LOGIC
 
 
 class ViajesEmbeddedTests(unittest.TestCase):
@@ -73,7 +75,7 @@ class ViajesEmbeddedTests(unittest.TestCase):
 
     def test_month_calendar_keeps_grid_legend_nav(self):
         self.assertIn("while (cells.length < 42)", HTML)
-        self.assertIn("covers(v.inicio, v.fin, key)", HTML)
+        self.assertIn("covers(v.inicio, v.fin, key)", SRC)
         self.assertNotIn("dias[]", HTML)
         self.assertIn('class="cal-dots"', HTML)
         self.assertIn("Hasta tres puntos. Si hay 2 o 3 viajes, el número.", HTML)
@@ -97,7 +99,7 @@ class ViajesEmbeddedTests(unittest.TestCase):
         self.assertIn("showDayHits(key, hits)", HTML)
         self.assertLess(HTML.index("showDayHits(key, hits)"), HTML.index("goToDay(key)"))
         self.assertIn("tripsCovering(viajesVisibles(), key)", HTML)
-        self.assertIn("pubTrips.filter(v => !esPrivado(v))", HTML)
+        self.assertIn("pubTrips.filter((v) => !esPrivado(v))", SRC)
         self.assertNotIn("@gmail.com", HTML)
 
     def test_tap_trip_day_opens_hoy_of_that_date(self):
@@ -119,7 +121,7 @@ class ViajesEmbeddedTests(unittest.TestCase):
         self.assertIn("function esPrivado", HTML)
         self.assertIn("casaDoc('viajes_casa')", HTML)
         self.assertIn("casaDoc('viajes')", HTML)
-        self.assertIn("pubTrips.filter(v => !esPrivado(v))", HTML)
+        self.assertIn("pubTrips.filter((v) => !esPrivado(v))", SRC)
         self.assertNotIn("Tia Norte", HTML)
         self.assertNotIn("tia-norte", HTML)
         self.assertNotIn("@gmail.com", HTML)
@@ -131,8 +133,8 @@ class ViajesEmbeddedTests(unittest.TestCase):
 
     def test_resumen_cronologico_y_marca_casa(self):
         self.assertIn("function tripChrono", HTML)
-        self.assertIn("a.inicio", HTML)
-        self.assertIn("a.fin", HTML)
+        self.assertIn("a.inicio", SRC)
+        self.assertIn("a.fin", SRC)
         self.assertIn(".slice().sort(tripChrono)", HTML)
         self.assertGreaterEqual(HTML.count(".slice().sort(tripChrono)"), 2)
         self.assertIn('class="solo-casa"', HTML)

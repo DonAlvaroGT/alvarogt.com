@@ -46,6 +46,7 @@ Guardias de Pages (Node, `test/pages-guards.test.mjs`, sin red ni secretos):
 - **Import ESM:** `from` / `import()` internos (relativos o `/ruta`) deben existir en el repo.
 
 - **Go:** botón Compartir (`navigator.share` o imprimir) con el texto de hoy. CSS `@media print`. Lógica en `go/compartir.mjs`.
+- **Viajes:** lógica pura en `viajes/logic.mjs` (tests Node `viajes/test_viajes.mjs`, excluidos de Pages).
 
 Cada guardia tiene un caso que falla a propósito bajo `testdata/pages-guards/` (excluido de Pages).
 

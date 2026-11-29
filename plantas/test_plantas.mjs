@@ -124,7 +124,8 @@ test('fotoHtml alt es el nombre de la planta', () => {
   assert.match(fn, /decoding="async"/);
   assert.match(fn, /width=/);
   assert.match(fn, /height=/);
-  assert.match(fn, /\.card\$1/);
+  assert.match(app, /function cardFoto/);
+  assert.match(app, /\.card\$1/);
 });
 
 test('cada foto de plantas/fotos tiene miniatura .card.jpg', () => {
