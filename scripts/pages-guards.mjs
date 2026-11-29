@@ -235,6 +235,90 @@ export function brokenInternalLinks(files, root = ROOT) {
   return broken;
 }
 
+const CACHE_V_RE = /(?:src|href)\s*=\s*["']([^"']+\?v=(\d{8})[a-z]?)["']|from\s+["']([^"']+\?v=(\d{8})[a-z]?)["']|fetch\(\s*["']([^"']+\?v=(\d{8})[a-z]?)["']/gi;
+const ESM_FROM_RE = /\bfrom\s+["']([^"']+)["']/g;
+const ESM_IMPORT_RE = /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
+
+export function cacheBustHits(text) {
+  const hits = [];
+  const s = String(text);
+  for (const m of s.matchAll(CACHE_V_RE)) {
+    const raw = m[1] || m[3] || m[5];
+    const ymd = m[2] || m[4] || m[6];
+    if (!raw || !ymd) continue;
+    hits.push({ raw, ymd, path: raw.split('#')[0].split('?')[0] });
+  }
+  return hits;
+}
+
+export function lastCommitYmd(file, root = ROOT) {
+  try {
+    const out = execFileSync('git', ['-C', root, 'log', '-1', '--format=%cs', '--', file], {
+      encoding: 'utf8',
+    }).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(out)) return null;
+    return out.replace(/-/g, '');
+  } catch {
+    return null;
+  }
+}
+
+export function staleCacheBusts(files, root = ROOT, lastYmdFn = lastCommitYmd) {
+  const stale = [];
+  for (const f of files) {
+    if (!/\.(html|js|mjs|css)$/.test(f)) continue;
+    let text;
+    try {
+      text = readFileSync(join(root, f), 'utf8');
+    } catch {
+      continue;
+    }
+    for (const hit of cacheBustHits(text)) {
+      if (hit.path.includes('${')) continue;
+      const target = resolveRef(f, hit.path);
+      const last = lastYmdFn(target, root);
+      if (!last) continue;
+      if (hit.ymd < last) stale.push({ file: f, target, v: hit.ymd, last });
+    }
+  }
+  return stale;
+}
+
+function isInternalModule(spec) {
+  if (!spec || spec.includes('${')) return false;
+  if (spec.startsWith('https://www.gstatic.com/firebasejs/')) return false;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(spec)) return false;
+  return spec.startsWith('.') || spec.startsWith('/');
+}
+
+export function esmSpecs(text) {
+  const specs = [];
+  const s = String(text);
+  for (const m of s.matchAll(ESM_FROM_RE)) specs.push(m[1].split('#')[0].split('?')[0]);
+  for (const m of s.matchAll(ESM_IMPORT_RE)) specs.push(m[1].split('#')[0].split('?')[0]);
+  return specs;
+}
+
+export function brokenEsmImports(files, root = ROOT) {
+  const set = new Set(files);
+  const broken = [];
+  for (const f of files) {
+    if (!/\.(html|js|mjs)$/.test(f)) continue;
+    let text;
+    try {
+      text = readFileSync(join(root, f), 'utf8');
+    } catch {
+      continue;
+    }
+    for (const spec of esmSpecs(text)) {
+      if (!isInternalModule(spec)) continue;
+      const target = resolveRef(f, spec);
+      if (!fileExistsInTree(target, set)) broken.push({ file: f, spec, target });
+    }
+  }
+  return broken;
+}
+
 export function walkListed(root = ROOT) {
   return listedFiles(root);
 }

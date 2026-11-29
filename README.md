@@ -42,6 +42,8 @@ Guardias de Pages (Node, `test/pages-guards.test.mjs`, sin red ni secretos):
 - **Privacidad:** en lo publicado, nada de correos (salvo `@example.com` / `.org` / `.net`) ni, en `viajes/` y `mapa/`, importes en euros ni localizadores de reserva.
 - **Fotos:** en `plantas/fotos/`, nada de EXIF (GPS incluido) ni archivos de más de 300 KB.
 - **Enlaces:** cada `href`/`src` interno de un HTML publicado debe existir en el repo. Los enlaces externos no se comprueban.
+- **`?v=`:** la fecha `YYYYMMDD` de un cache-bust no puede ser anterior al último commit del archivo (hace falta historial git completo en CI).
+- **Import ESM:** `from` / `import()` internos (relativos o `/ruta`) deben existir en el repo.
 
 Cada guardia tiene un caso que falla a propósito bajo `testdata/pages-guards/` (excluido de Pages).
 

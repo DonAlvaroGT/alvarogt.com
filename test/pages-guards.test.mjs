@@ -16,6 +16,8 @@ import {
   fotoProblems,
   brokenInternalLinks,
   PUBLISH_ALLOWLIST,
+  staleCacheBusts,
+  brokenEsmImports,
 } from '../scripts/pages-guards.mjs';
 
 const FIX = join(ROOT, 'testdata', 'pages-guards');
@@ -93,4 +95,28 @@ test('enlaces: detecta un href interno que no existe', () => {
   const files = ['index.html', 'ok.html'];
   const broken = brokenInternalLinks(files, join(FIX, 'links-fail'));
   assert.ok(broken.some((b) => b.ref.includes('no-existe')));
+});
+
+test('?v=: no hay cache-bust anterior al último commit del archivo', () => {
+  const exclude = loadExclude();
+  const pub = publishedFiles(listedFiles(), exclude);
+  assert.deepEqual(staleCacheBusts(pub, ROOT), []);
+});
+
+test('?v=: detecta un v= anterior al commit del archivo', () => {
+  const files = ['index.html'];
+  const stale = staleCacheBusts(files, join(FIX, 'v-fail'), () => '20261101');
+  assert.ok(stale.some((s) => s.v === '20200101'));
+});
+
+test('import ESM internos de publicados existen', () => {
+  const exclude = loadExclude();
+  const pub = publishedFiles(listedFiles(), exclude);
+  assert.deepEqual(brokenEsmImports(pub, ROOT), []);
+});
+
+test('import ESM: detecta un módulo interno que no existe', () => {
+  const files = ['index.html'];
+  const broken = brokenEsmImports(files, join(FIX, 'esm-fail'));
+  assert.ok(broken.some((b) => String(b.spec).includes('nope.mjs')));
 });
