@@ -36,6 +36,15 @@ python3 -m unittest discover -v -s go -p 'test_*.py'
 python3 -m unittest discover -v -s viajes -p 'test_*.py'
 ```
 
+Guardias de Pages (Node, `test/pages-guards.test.mjs`, sin red ni secretos):
+
+- **Exclude:** `git ls-files` no puede dejar un `.py`, `test_`, `.test.mjs`, `README.md` (fuera del raíz) o `seed_` publicable si no está en `exclude` de `_config.yml`. Lista blanca explícita en `scripts/pages-guards.mjs` (`PUBLISH_ALLOWLIST`).
+- **Privacidad:** en lo publicado, nada de correos (salvo `@example.com` / `.org` / `.net`) ni, en `viajes/` y `mapa/`, importes en euros ni localizadores de reserva.
+- **Fotos:** en `plantas/fotos/`, nada de EXIF (GPS incluido) ni archivos de más de 300 KB.
+- **Enlaces:** cada `href`/`src` interno de un HTML publicado debe existir en el repo. Los enlaces externos no se comprueban.
+
+Cada guardia tiene un caso que falla a propósito bajo `testdata/pages-guards/` (excluido de Pages).
+
 El verde de CI no cubre los JSON vivos ni Firestore. Esos tests se saltan si falta el archivo o la cuenta de servicio (`OK (skipped=N)`). Con `-v` se ve el motivo.
 
 Solo en local (no van a git; en Actions no hay secretos):
