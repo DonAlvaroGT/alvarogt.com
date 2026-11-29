@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -120,6 +120,21 @@ test('fotoHtml alt es el nombre de la planta', () => {
   const fn = app.slice(app.indexOf('function fotoHtml'), app.indexOf('function tareasHtml'));
   assert.match(fn, /alt="\$\{esc\(p\.nombre\)\}"/);
   assert.doesNotMatch(fn, /alt=""/);
+  assert.match(fn, /loading="lazy"/);
+  assert.match(fn, /decoding="async"/);
+  assert.match(fn, /width=/);
+  assert.match(fn, /height=/);
+  assert.match(fn, /\.card\$1/);
+});
+
+test('cada foto de plantas/fotos tiene miniatura .card.jpg', () => {
+  const dir = join(root, 'fotos');
+  const names = readdirSync(dir).filter((n) => /\.jpe?g$/i.test(n) && !n.includes('.card.'));
+  assert.ok(names.length > 0);
+  for (const n of names) {
+    const card = n.replace(/(\.jpe?g)$/i, '.card$1');
+    assert.equal(existsSync(join(dir, card)), true, card);
+  }
 });
 
 test('html sin plantas ni semilla', () => {
