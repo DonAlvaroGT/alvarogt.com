@@ -41,3 +41,12 @@ exclude:
   - plantas/seed_planta.py
   - mapa/test_mapa.py
   - mapa/test_mapa.mjs
+  - plantas/seed_tareas.py
+  - casa/test_casa.py
+  - casa/test_casa.mjs
+  - viajes/test_viajes.py
+  - viajes/split_viajes.py
+  - viajes/README.md
+  - testdata
+  - test
+  - scripts
