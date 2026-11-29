@@ -17,6 +17,7 @@ import {
   abonoHtml as abonoCuerpo,
 } from './logic.mjs?v=20261120c';
 import { fetchTiempo } from '../go/tiempo.mjs?v=20261120c';
+import { sizeForFoto } from './foto-size.mjs?v=20261129a';
 
 export const HOSTS = [
   'localhost',
@@ -109,8 +110,8 @@ function fotoHtml(p, mode) {
   const foto = String(p.foto || '');
   if (/^(https:|data:image\/)/i.test(foto) || foto.startsWith('/plantas/fotos/')) {
     const src = mode === 'ficha' ? foto : cardFoto(foto);
-    const wh = mode === 'ficha' ? 'width="800" height="600"' : 'width="400" height="300"';
-    return `<img class="foto" src="${esc(fotoSrc(src))}" alt="${esc(p.nombre)}" loading="lazy" decoding="async" ${wh}>`;
+    const { w, h } = sizeForFoto(src);
+    return `<img class="foto" src="${esc(fotoSrc(src))}" alt="${esc(p.nombre)}" loading="lazy" decoding="async" width="${w}" height="${h}">`;
   }
   return `<div class="foto pixel" aria-hidden="true"></div>`;
 }

@@ -24,6 +24,7 @@ import {
   textoProximo,
   abonoHtml,
 } from './logic.mjs';
+import { sizeForFoto } from './foto-size.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(join(root, 'index.html'), 'utf8');
@@ -31,6 +32,23 @@ const app = readFileSync(join(root, 'app.js'), 'utf8');
 const logic = readFileSync(join(root, 'logic.mjs'), 'utf8');
 
 const madrid = (iso) => new Date(iso);
+
+function jpegSof(buf) {
+  if (buf[0] !== 0xff || buf[1] !== 0xd8) throw new Error('not jpeg');
+  let i = 2;
+  while (i + 9 <= buf.length) {
+    if (buf[i] !== 0xff) { i += 1; continue; }
+    const marker = buf[i + 1];
+    if (marker === 0xd8 || marker === 0xd9) { i += 2; continue; }
+    if (marker === 0xda) break;
+    const length = buf.readUInt16BE(i + 2);
+    if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+      return { h: buf.readUInt16BE(i + 5), w: buf.readUInt16BE(i + 7) };
+    }
+    i += 2 + length;
+  }
+  throw new Error('no sof');
+}
 
 test('verano 1 may–30 sep Madrid', () => {
   assert.equal(isVerano(madrid('2026-05-01T00:30:00+02:00')), true);
@@ -126,6 +144,22 @@ test('fotoHtml alt es el nombre de la planta', () => {
   assert.match(fn, /height=/);
   assert.match(app, /function cardFoto/);
   assert.match(app, /\.card\$1/);
+  assert.match(app, /sizeForFoto\(src\)/);
+  assert.doesNotMatch(app, /width="800"/);
+  assert.doesNotMatch(app, /height="600"/);
+});
+
+test('width/height de cada JPEG coinciden con sizeForFoto', () => {
+  const dir = join(root, 'fotos');
+  const names = readdirSync(dir).filter((n) => /\.jpe?g$/i.test(n));
+  assert.ok(names.length > 0);
+  for (const n of names) {
+    const buf = readFileSync(join(dir, n));
+    const dim = jpegSof(buf);
+    const s = sizeForFoto(`/plantas/fotos/${n}`);
+    assert.equal(s.w, dim.w, n);
+    assert.equal(s.h, dim.h, n);
+  }
 });
 
 test('cada foto de plantas/fotos tiene miniatura .card.jpg', () => {
