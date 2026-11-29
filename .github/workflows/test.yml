@@ -14,12 +14,14 @@ jobs:
         node-version: [20.x]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Use Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
       - name: Run all tests
-        run: node --test go/*.mjs tablon/*.test.mjs tablon/test/*.test.mjs casa/*.mjs mapa/*.mjs plantas/*.mjs test/*.test.mjs
+        run: node --test go/*.mjs tablon/*.test.mjs tablon/test/*.test.mjs casa/*.mjs mapa/*.mjs plantas/*.mjs viajes/*.mjs test/*.test.mjs
       - name: Run Python tests
         run: |
           python3 -m unittest -v test_pie.py casa/test_casa.py mapa/test_mapa.py plantas/test_plantas.py

@@ -56,7 +56,7 @@ class CasaShellTests(unittest.TestCase):
         self.assertGreater(egg_at, 0)
         self.assertNotIn("<svg", HTML[:egg_at])
         self.assertIn("<svg", HTML[egg_at:])
-        self.assertIn("./app.js?v=20261016h", HTML)
+        self.assertRegex(HTML, r'\./app\.js\?v=\d{8}[a-z]?')
         self.assertIn("setTimeout(hideMonoEgg, 1500)", JS)
         self.assertNotIn("<audio", HTML)
         self.assertNotIn("speechSynthesis", HTML)

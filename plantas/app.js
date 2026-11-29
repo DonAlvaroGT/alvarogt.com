@@ -92,15 +92,25 @@ function fotoSrc(url) {
   if (!url) return url;
   if (/[?&]v=/.test(url)) return url;
   if (/^https:/i.test(url) || String(url).startsWith('/plantas/fotos/')) {
-    return `${url}${url.includes('?') ? '&' : '?'}v=20261120c`;
+    return `${url}${url.includes('?') ? '&' : '?'}v=20261129a`;
   }
   return url;
 }
 
-function fotoHtml(p) {
+function cardFoto(url) {
+  const foto = String(url || '');
+  if (foto.startsWith('/plantas/fotos/') && /\.jpe?g$/i.test(foto) && !/\.card\.jpe?g$/i.test(foto)) {
+    return foto.replace(/(\.jpe?g)$/i, '.card$1');
+  }
+  return foto;
+}
+
+function fotoHtml(p, mode) {
   const foto = String(p.foto || '');
   if (/^(https:|data:image\/)/i.test(foto) || foto.startsWith('/plantas/fotos/')) {
-    return `<img class="foto" src="${esc(fotoSrc(foto))}" alt="${esc(p.nombre)}">`;
+    const src = mode === 'ficha' ? foto : cardFoto(foto);
+    const wh = mode === 'ficha' ? 'width="800" height="600"' : 'width="400" height="300"';
+    return `<img class="foto" src="${esc(fotoSrc(src))}" alt="${esc(p.nombre)}" loading="lazy" decoding="async" ${wh}>`;
   }
   return `<div class="foto pixel" aria-hidden="true"></div>`;
 }
@@ -151,7 +161,7 @@ function cardHtml(p, now, t) {
   const regada = textoRegada(p, now);
   const next = textoProximo(p, now, t);
   return `<article class="card compact ${kind}" data-id="${esc(p.id)}">
-    ${fotoHtml(p)}
+    ${fotoHtml(p, 'card')}
     <div class="body">
       <h2>${esc(p.nombre)} ${tox}</h2>
       ${tag ? `<p class="estado">${esc(tag)}</p>` : ''}
@@ -173,7 +183,7 @@ function fichaHtml(p, now, t) {
   const regada = textoRegada(p, now);
   const next = textoProximo(p, now, t);
   return `<article class="card ficha-card ${kind}" data-id="${esc(p.id)}">
-    ${fotoHtml(p)}
+    ${fotoHtml(p, 'ficha')}
     <div class="body">
       <h2>${esc(p.nombre)} ${tox}</h2>
       ${latin}

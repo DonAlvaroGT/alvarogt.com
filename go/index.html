@@ -126,6 +126,13 @@
     html.embedded #gate { min-height: 0; padding: 28px 16px; }
     html.embedded .header-actions { margin-top: 14px; }
     html.embedded .header-actions .row:first-of-type { display: none; }
+    @media print {
+      #gate, .header-actions, #go-share, footer, .kicker { display: none !important; }
+      header { min-height: 0; padding: 8px 0; border: 0; }
+      body { background: #fff; }
+      article { box-shadow: none; break-inside: avoid; min-height: 0; }
+      .days { display: block; }
+    }
     @media (min-width: 651px) {
       .days.is-week { grid-template-columns: repeat(2, 1fr); }
     }
@@ -146,6 +153,7 @@
         <button type="button" id="vista-hoy" data-vista="hoy" aria-pressed="true">Hoy</button>
         <button type="button" id="vista-semana" data-vista="semana" aria-pressed="false">Semana</button>
         <button type="button" id="vista-proxima" data-vista="proxima" aria-pressed="false">Próxima</button>
+        <button type="button" id="go-share">Compartir</button>
       </div>
     </div>
   </header>
@@ -171,8 +179,9 @@
   import { nachoRopa } from './ropa.mjs?v=20261019b';
   import { fetchTiempo } from './tiempo.mjs?v=20260929a';
   import { eventsFromReglas, mergeEvents } from './reglas.mjs?v=20261007a';
-  import { ymdInZone, nextYmd, weekYmds, nextWeekYmds, isFestivo, applyFestivosFromDoc, loadFestivos } from './fechas.mjs?v=20261020a';
+  import { ymdInZone, nextYmd, weekYmds, nextWeekYmds, isFestivo, applyFestivosFromDoc, loadFestivos } from './fechas.mjs?v=20261031a';
   import { lastVista, rememberVista, datesForVista, dayLabel, headingParts } from './vista.mjs?v=20260929a';
+  import { textoHoy, compartirOImprimir } from './compartir.mjs?v=20261129a';
   const embedded=(()=>{try{return window.parent!==window&&window.parent.location.origin===location.origin}catch{return false}})();
   if(embedded)document.documentElement.classList.add('embedded');
   const houseName=()=>['Garc','ía ','Oliv','as'].join('');
@@ -304,6 +313,22 @@
     rememberVista(btn.dataset.vista);
     if(started)renderDays();
     else markVista(btn.dataset.vista);
+  });
+  document.querySelector('#go-share')?.addEventListener('click',()=>{
+    const day=dayMap[todayYmd];
+    if(!day){void compartirOImprimir('',window);return;}
+    const head=headingParts('hoy',dayLabel('hoy',day.date,todayYmd),day.date);
+    const viaje=tripOn(viajesList,day.date);
+    const text=textoHoy({
+      dateLine:head.dateLine,
+      day,
+      festivo:day.festivo,
+      ropa:day.nacho_ropa,
+      platos:menuDelDia(comedorPayload,day.date)||[],
+      events:day.events,
+      viaje:viaje?tripLineText(viaje,day.date):'',
+    });
+    void compartirOImprimir(text,window);
   });
   markVista(lastVista());
   const tick=()=>document.querySelector('#clock').textContent=clockFmt.format(new Date());

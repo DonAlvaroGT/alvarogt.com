@@ -245,6 +245,18 @@
 
 <script src="/pie.js?v=20260930b"></script>
 <script type="module">
+import {
+  covers as coversFn,
+  daysBetween as daysBetweenFn,
+  countdown as countdownFn,
+  esPrivado as esPrivadoFn,
+  mergeQuien as mergeQuienFn,
+  mergeViajes as mergeViajesFn,
+  parseViajes as parseViajesFn,
+  viajesFiltrados,
+  tripChrono as tripChronoFn,
+  tripsCovering as tripsCoveringFn,
+} from './logic.mjs?v=20261129a';
 const embedded = (() => { try { return window.parent !== window && window.parent.location.origin === location.origin; } catch { return false; } })();
 if (embedded) document.documentElement.classList.add('embedded');
 const prod = ['alvarogt.com', 'www.alvarogt.com'].includes(location.hostname);
@@ -255,7 +267,7 @@ const ymd = (tz, date = new Date()) => new Intl.DateTimeFormat('en-CA', {timeZon
 const addDay = (key, n) => { const d = new Date(key + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const pretty = (key, tz) => new Intl.DateTimeFormat('es-ES', {timeZone: tz || casa, weekday:'long', day:'numeric', month:'long'}).format(new Date(key + 'T12:00:00Z'));
 const clockFmt = tz => new Intl.DateTimeFormat('es-ES', {timeZone: tz, hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false});
-const covers = (start, end, day) => day >= start && day <= end;
+const covers = (start, end, day) => coversFn(start, end, day);
 const inRange = (est, day) => covers(est.desde, est.hasta, day);
 let chosenDate = null;
 let casaAdmin = false;
@@ -340,17 +352,10 @@ function dayWxId(dayKey, trip, trips) {
   return trips.length === 1 ? dayKey : `${dayKey}:${trip.id || trip.titulo || ''}`;
 }
 function daysBetween(from, to) {
-  const [fy, fm, fd] = from.split('-').map(Number);
-  const [ty, tm, td] = to.split('-').map(Number);
-  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(fy, fm - 1, fd)) / 86400000);
+  return daysBetweenFn(from, to);
 }
 function countdown(viaje, today) {
-  if (today < viaje.inicio) {
-    const n = daysBetween(today, viaje.inicio);
-    return {cls:'count', text: n === 1 ? 'Mañana' : `${n} días`};
-  }
-  if (today <= viaje.fin) return {cls:'live', text:'En curso'};
-  return {cls:'done', text:'Terminado'};
+  return countdownFn(viaje, today);
 }
 
 const wxCache = new Map();
@@ -622,10 +627,7 @@ async function renderDays() {
 }
 
 function tripChrono(a, b) {
-  const ia = String(a && a.inicio || '');
-  const ib = String(b && b.inicio || '');
-  if (ia !== ib) return ia.localeCompare(ib);
-  return String(a && a.fin || '').localeCompare(String(b && b.fin || ''));
+  return tripChronoFn(a, b);
 }
 async function renderTrips() {
   const today = todayKey();
@@ -713,37 +715,13 @@ function quienPalette() {
   };
 }
 function mergeQuien(a, b) {
-  const qa = (a && typeof a === 'object') ? a : {};
-  const qb = (b && typeof b === 'object') ? b : {};
-  const order = [];
-  for (const n of [...(Array.isArray(qa.order) ? qa.order : []), ...(Array.isArray(qb.order) ? qb.order : [])]) {
-    if (n && !order.includes(n)) order.push(n);
-  }
-  return {
-    order,
-    color: Object.assign({}, qa.color || {}, qb.color || {}),
-    dot: Object.assign({}, qa.dot || {}, qb.dot || {})
-  };
+  return mergeQuienFn(a, b);
 }
 function esPrivado(v) {
-  return !!(v && (v.privado === true || v.visible === 'casa' || v.visible === 'privado'));
+  return esPrivadoFn(v);
 }
 function mergeViajes(pub, casa) {
-  const pubTrips = (pub.viajes || []).filter(v => v && v.id);
-  if (!casa || casa.schema_version !== 1 || !Array.isArray(casa.viajes)) {
-    return Object.assign({}, pub, { viajes: pubTrips.filter(v => !esPrivado(v)) });
-  }
-  const seen = new Set();
-  const viajes = [];
-  for (const v of pubTrips.concat(casa.viajes)) {
-    if (!v || !v.id || seen.has(v.id)) continue;
-    seen.add(v.id);
-    viajes.push(v);
-  }
-  return Object.assign({}, pub, {
-    viajes,
-    quien: mergeQuien(pub.quien, casa.quien)
-  });
+  return mergeViajesFn(pub, casa);
 }
 async function loadViajesCasa() {
   try {
@@ -791,9 +769,7 @@ function syncQuienFiltro() {
   if (quienFiltro && !names.includes(quienFiltro)) quienFiltro = null;
 }
 function viajesVisibles() {
-  const all = data.viajes || [];
-  if (!quienFiltro) return all;
-  return all.filter(v => v.quien === quienFiltro);
+  return viajesFiltrados(data.viajes || [], quienFiltro);
 }
 function toggleQuien(name) {
   if (!name || name === 'todos' || name === quienFiltro) quienFiltro = null;
@@ -842,7 +818,7 @@ function monthCells(y, m) {
   return cells;
 }
 function tripsCovering(viajes, key) {
-  return viajes.filter(v => covers(v.inicio, v.fin, key));
+  return tripsCoveringFn(viajes, key);
 }
 function quienColor(quien, map) {
   if (map[quien]) return map[quien];
@@ -955,8 +931,7 @@ async function casaDoc(id) {
 async function startApp() {
   if (started) return;
   started = true;
-  const payload = await casaDoc('viajes');
-  if (payload.schema_version !== 1 || !Array.isArray(payload.viajes)) throw new Error('schema');
+  const payload = parseViajesFn(await casaDoc('viajes'));
   data = mergeViajes(payload, await loadViajesCasa());
   syncAdminButton();
   quienFiltro = readQuienFiltro();
@@ -1013,8 +988,7 @@ async function callManageViajesCasa(body) {
   return json.result || json;
 }
 async function reloadViajes() {
-  const payload = await casaDoc('viajes');
-  if (payload.schema_version !== 1 || !Array.isArray(payload.viajes)) throw new Error('schema');
+  const payload = parseViajesFn(await casaDoc('viajes'));
   data = mergeViajes(payload, await loadViajesCasa());
   syncAdminButton();
   syncQuienFiltro();

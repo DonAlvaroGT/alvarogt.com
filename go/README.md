@@ -16,7 +16,6 @@ El sello `#updated` usa `go_data.generated_at` si es un timestamp ISO (hora Madr
 
 ```sh
 python go/casa_put_json.py --name go/reglas.json --file go/reglas.json
-python go/casa_put_json.py --name go/favoritos.json --file go/favoritos.json
 python go/casa_put_json.py --name go/data.json --file go/data.json
 python go/casa_put_json.py --name go/comedor.json --file go/comedor.json
 python go/casa_put_json.py --name go/festivos.json --file go/festivos.json
