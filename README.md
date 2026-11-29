@@ -2,7 +2,7 @@
 
 Web de casa (familia). La sirve **GitHub Pages**: [https://alvarogt.com](https://alvarogt.com).
 
-Pie: «Creado por Álvaro GT y sus minions».
+Pie: «Creado por Álvaro GT y sus minions». En la portada, `nav.home-links` tiene Casa y el perfil de GitHub (`rel="me noopener"`).
 
 ## Rutas
 
