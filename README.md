@@ -43,7 +43,7 @@ Guardias de Pages (Node, `test/pages-guards.test.mjs`, sin red ni secretos):
 - **Fotos:** en `plantas/fotos/`, nada de EXIF (GPS incluido) ni archivos de más de 300 KB. La rejilla usa `*.card.jpg` (~400 px); la ficha, la foto entera.
 - **Enlaces:** cada `href`/`src` interno de un HTML publicado debe existir en el repo. Los enlaces externos no se comprueban.
 - **`?v=`:** la fecha `YYYYMMDD` de un cache-bust no puede ser anterior al último commit del archivo (hace falta historial git completo en CI).
-- **Import ESM:** `from` / `import()` internos (relativos o `/ruta`) deben existir en el repo.
+- **Favicon:** `/favicon.ico` en la raíz; cada `index.html` publicado lleva `<link rel="icon">`.
 
 - **Go:** botón Compartir (`navigator.share` o imprimir) con el texto de hoy. CSS `@media print`. Lógica en `go/compartir.mjs`.
 - **Viajes:** lógica pura en `viajes/logic.mjs` (tests Node `viajes/test_viajes.mjs`, excluidos de Pages).
