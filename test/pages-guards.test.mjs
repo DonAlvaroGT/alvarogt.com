@@ -53,7 +53,10 @@ test('privacidad: detecta correo, euro y localizador en fixture', () => {
   assert.ok(kinds.has('euro'));
   assert.ok(kinds.has('locator'));
   assert.deepEqual(emailsInText('hola@example.com'), []);
-  assert.ok(eurosInText('12,00 €').length === 1);
+  assert.equal(eurosInText('12,00 €').length, 1);
+  assert.equal(eurosInText('120 €').length, 1);
+  assert.equal(eurosInText('45€').length, 1);
+  assert.equal(eurosInText('1.234,56 €').length, 1);
   assert.ok(locatorsInText('localizador ABC12X').length === 1);
 });
 

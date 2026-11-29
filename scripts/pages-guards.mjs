@@ -13,7 +13,7 @@ export const PUBLISH_ALLOWLIST = Object.freeze([
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const EXAMPLE_EMAIL_HOSTS = new Set(['example.com', 'example.org', 'example.net']);
 
-const EURO_RE = /(?:€\s*\d+(?:[.,]\d{2})?|\d+[.,]\d{2}\s*€)/g;
+const EURO_RE = /(?:€\s*\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{2})?|\d{1,3}(?:\.\d{3})*(?:,\d{2})?\s*€)/g;
 const LOCATOR_RE = /\b(?:localizador|pnr|locator)\b[:\s#-]*([A-Z0-9]{5,8})\b/gi;
 
 export function parseExclude(yamlText) {
