@@ -35,6 +35,7 @@ exclude:
   - go/test_tiempo.mjs
   - go/test_trip_line.mjs
   - go/test_vista.mjs
+  - go/test_compartir.mjs
   - test_pie.py
   - plantas/test_plantas.py
   - plantas/test_plantas.mjs

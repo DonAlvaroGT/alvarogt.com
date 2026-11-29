@@ -45,6 +45,8 @@ Guardias de Pages (Node, `test/pages-guards.test.mjs`, sin red ni secretos):
 - **`?v=`:** la fecha `YYYYMMDD` de un cache-bust no puede ser anterior al último commit del archivo (hace falta historial git completo en CI).
 - **Import ESM:** `from` / `import()` internos (relativos o `/ruta`) deben existir en el repo.
 
+- **Go:** botón Compartir (`navigator.share` o imprimir) con el texto de hoy. CSS `@media print`. Lógica en `go/compartir.mjs`.
+
 Cada guardia tiene un caso que falla a propósito bajo `testdata/pages-guards/` (excluido de Pages).
 
 El verde de CI no cubre los JSON vivos ni Firestore. Esos tests se saltan si falta el archivo o la cuenta de servicio (`OK (skipped=N)`). Con `-v` se ve el motivo.
