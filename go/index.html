@@ -127,12 +127,18 @@
     html.embedded #gate { min-height: 0; padding: 28px 16px; }
     html.embedded .header-actions { margin-top: 14px; }
     html.embedded .header-actions .row:first-of-type { display: none; }
+    #days[hidden], #recetario[hidden], #go-recetas[hidden] { display:none }
+    #recetario { max-width:44rem; margin:auto; padding:1rem; }
+    #recetario p { white-space:pre-line; line-height:1.6; }
+    #recetario input, #recetario button { min-height:44px; font:inherit; max-width:100%; }
+    #recetario a, .recetas-dia a { display:block; padding:.75rem 0; color:inherit; }
     @media print {
+      #recetario, .recetas-dia, #go-recetas { display:none !important; }
       #gate, .header-actions, #go-share, footer, .kicker { display: none !important; }
       header { min-height: 0; padding: 8px 0; border: 0; }
       body { background: #fff; }
       article { box-shadow: none; break-inside: avoid; min-height: 0; }
-      .days { display: block; }
+      #app:not([hidden]) #days { display: block !important; }
     }
     @media (min-width: 651px) {
       .days.is-week { grid-template-columns: repeat(2, 1fr); }
@@ -154,6 +160,7 @@
         <button type="button" id="vista-hoy" data-vista="hoy" aria-pressed="true">Hoy</button>
         <button type="button" id="vista-semana" data-vista="semana" aria-pressed="false">Semana</button>
         <button type="button" id="vista-proxima" data-vista="proxima" aria-pressed="false">Próxima</button>
+        <button type="button" id="go-recetas" hidden>Recetas</button>
         <button type="button" id="go-share">Compartir</button>
       </div>
     </div>
@@ -168,12 +175,14 @@
   </section>
   <div id="app" hidden>
     <main class="wrap">
+      <section id="recetario" hidden></section>
       <section class="days" id="days" aria-live="polite"><p style="padding:24px">Cargando…</p></section>
       <footer><span class="source">Fuente del tiempo: Open-Meteo</span><br>La página se actualiza sola al abrirla.<br>Creado por Álvaro GT y sus minions</footer>
     </main>
   </div>
 <script src="/pie.js?v=20260930b"></script>
 <script type="module">
+  import { recetario } from './recetas.mjs?v=20261204a';
   import { tripOn, tripLineText, tripSoon } from './trip_line.mjs?v=20260929a';
   import { menuDelDia } from './comedor.mjs?v=20260929a';
   import { formatPublicado } from './stamp.mjs?v=20260929a';
@@ -250,6 +259,10 @@
       btn.setAttribute('aria-pressed', btn.dataset.vista===vista ? 'true' : 'false');
     });
   }
+  let recipeBucket=null;
+  let localUser=null, sessionVersion=0;
+  const recipes=recetario({token:()=>localUser ? localUser.getIdToken() : parentOk() ? parentIdToken() : null,
+    project:()=>fsProject,bucket:()=>recipeBucket,today:()=>todayYmd,resize:notifyCasaHeight});
   function renderDays(){
     const vista=lastVista();
     markVista(vista);
@@ -258,6 +271,7 @@
     const box=document.querySelector('#days');
     box.classList.toggle('is-week', vista!=='hoy');
     box.innerHTML=days.map(day=>card(day,dayLabel(vista,day.date,todayYmd),tripOn(viajesList,day.date),comedorPayload,vista)).join('');
+    recipes.renderDays();
     notifyCasaHeight();
     requestAnimationFrame(notifyCasaHeight);
     setTimeout(notifyCasaHeight,400);
@@ -272,6 +286,8 @@
     document.querySelector('#gate').hidden=true;
     paintHouse(true);
     todayYmd=ymdInZone(new Date(),zone);
+    const version=sessionVersion;
+    void recipes.start();
     const dates=[...weekYmds(todayYmd),...nextWeekYmds(todayYmd)];
     const [weather,data,reglas,viajesDoc,comedorDoc,festivosDoc]=await Promise.all([
       fetchTiempo(),
@@ -281,6 +297,7 @@
       casaDocOpt('go_comedor'),
       casaDocOpt('go_festivos'),
     ]);
+    if(version!==sessionVersion)return;
     applyFestivosFromDoc(festivosDoc);
     viajesList=(viajesDoc&&viajesDoc.schema_version===1&&Array.isArray(viajesDoc.viajes))?viajesDoc.viajes:[];
     comedorPayload=(comedorDoc&&comedorDoc.schema_version===1&&comedorDoc.timezone===zone&&comedorDoc.dias&&typeof comedorDoc.dias==='object')?comedorDoc:null;
@@ -311,6 +328,7 @@
   document.querySelector('.vista-switch')?.addEventListener('click',e=>{
     const btn=e.target.closest('[data-vista]');
     if(!btn)return;
+    if(location.hash.startsWith('#recetas'))location.hash='';
     rememberVista(btn.dataset.vista);
     if(started)renderDays();
     else markVista(btn.dataset.vista);
@@ -342,6 +360,11 @@
   const showGate=()=>{
     document.querySelector('#gate').hidden=false;
     document.querySelector('#app').hidden=true;
+    sessionVersion++;
+    localUser=null;
+    recipes.stop();
+    dayMap={};
+    document.querySelector('#days').replaceChildren();
     started=false;
     signIn.hidden=false;
     signOut.hidden=true;
@@ -360,6 +383,7 @@
     }
     try{
       const config=await loadFirebaseConfig();
+      recipeBucket=config.storageBucket;
       if(typeof config.projectId==='string'&&config.projectId)fsProject=config.projectId;
       const [{initializeApp},auth,firestore]=await Promise.all([
         import('https://www.gstatic.com/firebasejs/12.1.0/firebase-app.js'),
@@ -375,12 +399,15 @@
       provider.setCustomParameters({prompt:'select_account'});
       const houseAllowed=async()=>{try{await firestore.getDoc(firestore.doc(db,'casa_json','go_data'));return true}catch{return false}};
       const enter=async user=>{
-        if(!(await houseAllowed())){
+        const allowed=await houseAllowed();
+        if(service.currentUser?.uid!==user.uid)return;
+        if(!allowed){
           auth.signOut(service);
           setStatus('Cuenta no autorizada');
           showGate();
           return;
         }
+        localUser=user;
         setStatus(user.displayName||user.email);
         signIn.hidden=true;
         signOut.hidden=false;
@@ -395,6 +422,7 @@
         return true;
       };
       auth.onAuthStateChanged(service,user=>{
+        showGate();
         if(!user){
           if(enterFromParent())return;
           setStatus('Sin sesión');
@@ -434,6 +462,7 @@
       showGate();
     }
   }
+  if(embedded)setInterval(()=>{if(started&&!localUser&&!parentOk())showGate();},250);
   showGate();
   setupGoogle();
 </script>

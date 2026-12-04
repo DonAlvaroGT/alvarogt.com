@@ -19,6 +19,13 @@ exclude:
   - tablon/firestore.rules
   - tablon/firestore.indexes.json
   - go/README.md
+  - go/RECETARIO.md
+  - go/plantillas-recetario
+  - go/demo-recetario
+  - go/importar_mela.py
+  - go/test_importar_mela.py
+  - go/test_recetario.py
+  - go/test_recetario_emulador.py
   - go/testdata
   - go/skinner_go.py
   - go/epaper_hoy.py
