@@ -20,6 +20,7 @@ exclude:
   - tablon/firestore.indexes.json
   - go/README.md
   - go/RECETARIO.md
+  - go/plantillas-recetario
   - go/demo-recetario
   - go/importar_mela.py
   - go/test_importar_mela.py

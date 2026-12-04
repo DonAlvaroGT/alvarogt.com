@@ -1,20 +1,24 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function demo() {
-      return request.auth != null && request.auth.uid == 'demo-cocinero';
+    function casaReader() {
+      return request.auth != null && request.auth.token.email in ['demo-a@example.com', 'demo-b@example.com'];
     }
-    match /go_recipes/{recipe} {
-      allow read: if demo();
+    function validGoRecipePlan(plan) {
+      let data = request.resource.data;
+      return data.keys().hasAll(['date', 'recipeId'])
+        && data.keys().hasOnly(['date', 'recipeId'])
+        && data.date is string && data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        && data.recipeId is string && data.recipeId.matches('[a-zA-Z0-9_-]{1,128}')
+        && plan == data.date + '_' + data.recipeId
+        && exists(/databases/$(database)/documents/go_recipes/$(data.recipeId));
+    }
+    match /go_recipes/{id} {
+      allow read: if casaReader();
     }
     match /go_recipe_plans/{plan} {
-      allow read: if demo();
-      allow create, update: if demo() &&
-        request.resource.data.keys().hasOnly(['date', 'recipeId']) &&
-        request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') &&
-        request.resource.data.recipeId.matches('[a-zA-Z0-9_-]{1,128}') &&
-        plan == request.resource.data.date + '_' + request.resource.data.recipeId &&
-        exists(/databases/$(database)/documents/go_recipes/$(request.resource.data.recipeId));
+      allow read: if casaReader();
+      allow create, update: if casaReader() && validGoRecipePlan(plan);
     }
   }
 }

@@ -1,0 +1,18 @@
+// Integrar dentro de match /databases/{database}/documents reutilizando casaReader().
+// go_recipe_plans/{fecha}_{id} contiene exactamente date y recipeId.
+function validGoRecipePlan(plan) {
+  let data = request.resource.data;
+  return data.keys().hasAll(['date', 'recipeId'])
+    && data.keys().hasOnly(['date', 'recipeId'])
+    && data.date is string && data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+    && data.recipeId is string && data.recipeId.matches('[a-zA-Z0-9_-]{1,128}')
+    && plan == data.date + '_' + data.recipeId
+    && exists(/databases/$(database)/documents/go_recipes/$(data.recipeId));
+}
+match /go_recipes/{id} {
+  allow read: if casaReader();
+}
+match /go_recipe_plans/{plan} {
+  allow read: if casaReader();
+  allow create, update: if casaReader() && validGoRecipePlan(plan);
+}

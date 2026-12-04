@@ -1,8 +1,12 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    match /go_recipe_photos/{recipe}/{index} {
-      allow get: if request.auth != null && request.auth.uid == 'demo-cocinero';
+    function goPhotoReader() {
+      return request.auth != null && request.auth.token.email is string
+        && request.auth.token.email in ['demo-a@example.com', 'demo-b@example.com'];
+    }
+    match /go_recipe_photos/{id}/{index} {
+      allow get: if goPhotoReader() && id.matches('[a-zA-Z0-9_-]{1,128}') && index.matches('[0-9]+');
     }
   }
 }

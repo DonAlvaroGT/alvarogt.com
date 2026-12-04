@@ -1,6 +1,6 @@
 """Ejecutar con pytest y Playwright Chromium. Todas las peticiones se interceptan."""
 import json
-import shutil
+import os
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
@@ -59,7 +59,7 @@ def test_recetario():
             route.abort()
 
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=shutil.which("chromium"), args=["--no-sandbox"])
+        browser = pw.chromium.launch(executable_path=os.environ.get("GO_TEST_CHROMIUM"), args=["--no-sandbox"])
         page = browser.new_page(viewport={"width":390,"height":844}, service_workers="block")
         page.route("**/*", intercept)
         page.add_init_script("Object.defineProperty(navigator,'share',{value:async x=>window.shared=x.text});window.print=()=>window.printed=true;")
