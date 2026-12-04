@@ -1,0 +1,8 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /go_recipe_photos/{recipe}/{index} {
+      allow get: if request.auth != null && request.auth.uid == 'demo-cocinero';
+    }
+  }
+}

@@ -1,0 +1,20 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function demo() {
+      return request.auth != null && request.auth.uid == 'demo-cocinero';
+    }
+    match /go_recipes/{recipe} {
+      allow read: if demo();
+    }
+    match /go_recipe_plans/{plan} {
+      allow read: if demo();
+      allow create, update: if demo() &&
+        request.resource.data.keys().hasOnly(['date', 'recipeId']) &&
+        request.resource.data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') &&
+        request.resource.data.recipeId.matches('[a-zA-Z0-9_-]{1,128}') &&
+        plan == request.resource.data.date + '_' + request.resource.data.recipeId &&
+        exists(/databases/$(database)/documents/go_recipes/$(request.resource.data.recipeId));
+    }
+  }
+}
