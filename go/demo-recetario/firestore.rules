@@ -7,17 +7,34 @@ service cloud.firestore {
     function validGoRecipePlan(plan) {
       let data = request.resource.data;
       return data.keys().hasAll(['date', 'recipeId'])
-        && data.keys().hasOnly(['date', 'recipeId'])
+        && data.keys().hasOnly(['date', 'recipeId', 'slot'])
         && data.date is string && data.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
         && data.recipeId is string && data.recipeId.matches('[a-zA-Z0-9_-]{1,128}')
-        && plan == data.date + '_' + data.recipeId
+        && ((!('slot' in data) && plan == data.date + '_' + data.recipeId)
+          || ('slot' in data && data.slot in ['comida','cena']
+            && plan == data.date + '~' + data.slot + '~' + data.recipeId))
         && exists(/databases/$(database)/documents/go_recipes/$(data.recipeId));
     }
+    function validRecipeText(data) {
+      return data.title is string && data.title.size() > 0
+        && data.ingredients is string && data.ingredients.size() > 0
+        && data.instructions is string && data.instructions.size() > 0;
+    }
     match /go_recipes/{id} {
+      allow create: if casaReader() && id.matches('[a-zA-Z0-9_-]{1,128}')
+        && validRecipeText(request.resource.data)
+        && request.resource.data.keys().hasOnly(['title','ingredients','instructions','photoCount'])
+        && request.resource.data.photoCount == 0;
+      allow update: if casaReader()
+        && ((request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','ingredients','instructions'])
+          && validRecipeText(request.resource.data))
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['archived'])
+            && request.resource.data.archived == true));
       allow read: if casaReader();
     }
     match /go_recipe_plans/{plan} {
       allow read: if casaReader();
+      allow delete: if casaReader();
       allow create, update: if casaReader() && validGoRecipePlan(plan);
     }
   }

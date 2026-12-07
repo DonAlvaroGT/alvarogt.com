@@ -130,7 +130,9 @@
     #days[hidden], #recetario[hidden], #go-recetas[hidden] { display:none }
     #recetario { max-width:44rem; margin:auto; padding:1rem; }
     #recetario p { white-space:pre-line; line-height:1.6; }
-    #recetario input, #recetario button { min-height:44px; font:inherit; max-width:100%; }
+    #recetario form label { display:grid; margin:.8rem 0; gap:.25rem; }
+    #recetario textarea { min-height:7rem; font:inherit; }
+    #recetario select, #recetario input, #recetario button { min-height:44px; font:inherit; max-width:100%; }
     #recetario a, .recetas-dia a { display:block; padding:.75rem 0; color:inherit; }
     @media print {
       #recetario, .recetas-dia, #go-recetas { display:none !important; }
@@ -182,7 +184,7 @@
   </div>
 <script src="/pie.js?v=20260930b"></script>
 <script type="module">
-  import { recetario } from './recetas.mjs?v=20261204a';
+  import { recetario } from './recetas.mjs?v=20261207a';
   import { tripOn, tripLineText, tripSoon } from './trip_line.mjs?v=20260929a';
   import { menuDelDia } from './comedor.mjs?v=20260929a';
   import { formatPublicado } from './stamp.mjs?v=20260929a';
