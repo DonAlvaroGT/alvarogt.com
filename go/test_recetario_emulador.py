@@ -7,8 +7,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from importar_mela import import_archive, save_demo
-from test_importar_mela import archive
+from importar_mela import save_demo
 
 project = "demo-recetario"
 store = f"http://127.0.0.1:8080/v1/projects/{project}/databases/(default)/documents/"
@@ -26,7 +25,9 @@ class TemplateTest(unittest.TestCase):
                     self.assertIn("[null, null]", fragment)
                     fragment = fragment.replace("[null, null]", "['demo-a@example.com', 'demo-b@example.com']")
                 rules = [line.strip() for line in fragment.splitlines() if not line.startswith("//")]
-                self.assertIn("\n".join(rules), "\n".join(line.strip() for line in demo.splitlines()))
+                body = [line.strip() for line in demo.splitlines()]
+                start = body.index(rules[0])
+                self.assertEqual(body[start:], rules + ["}", "}"])
 
 
 def token(uid):
@@ -58,19 +59,20 @@ def status(url, uid=None, body=None, method=None):
 
 
 if __name__ == "__main__":
-    ids = []
-    def save(rid, fields, photos):
-        save_demo(rid, fields, photos)
-        ids.append(rid)
     png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jB+8AAAAASUVORK5CYII="
-    data = archive(dict(id="demo-1",title="Sopa lunar",ingredients="Agua",instructions="Remover",images=[png]))
-    assert import_archive(data,save) == 1
-    rid = ids[0]
+    rid = "demo-ficha"
+    save_demo(rid, dict(title="Sopa lunar",ingredients="Agua",instructions="Remover"),
+              [(base64.b64decode(png), "image/png")])
     recipe = store + "go_recipes/" + rid
     photo = bucket + "go_recipe_photos%2F" + rid + "%2F0?alt=media"
     date = "2030-01-02"
     plan = store + "go_recipe_plans/" + date + "_" + rid
     fields = {"fields":{"date":{"stringValue":date},"recipeId":{"stringValue":rid}}}
+    # Simula un documento preexistente únicamente en el emulador de loopback.
+    seed = Request(plan, method="PATCH", data=json.dumps(fields).encode(),
+                   headers={"Authorization":"Bearer owner", "Content-Type":"application/json"})
+    with urlopen(seed, timeout=10) as response:
+        assert response.status == 200
     for uid in (None, "demo-otra"):
         for url in (recipe,store + "go_recipes",photo,store + "go_recipe_plans"):
             assert status(url,uid) in (401,403), url
@@ -78,9 +80,8 @@ if __name__ == "__main__":
     for uid in ("demo-a", "demo-b"):
         for url in (recipe, store + "go_recipes", photo, store + "go_recipe_plans"):
             assert status(url, uid) == 200, url
-        assert status(plan, uid, fields) == 200
+        assert status(plan, uid, fields) == 403
         assert status(plan, uid) == 200
-        assert status(plan, uid, method="DELETE") == 403
         assert status(recipe, uid, fields) == 403
         assert status(store + "go_recipes/new", uid, fields) == 403
         assert status(bucket + "?prefix=go_recipe_photos%2F", uid) == 403
@@ -95,4 +96,34 @@ if __name__ == "__main__":
         assert status(plan + "_otro", uid, fields) == 403
         missing = {"fields":{**fields["fields"], "recipeId":{"stringValue":"missing"}}}
         assert status(store + "go_recipe_plans/" + date + "_missing", uid, missing) == 403
+    text_fields = {k: {"stringValue": k} for k in ("title", "ingredients", "instructions")}
+    text_fields["photoCount"] = {"integerValue":"0"}
+    new_recipe = store + "go_recipes/demo-ui"
+    for denied in (None, "demo-otra"):
+        assert status(new_recipe, denied, {"fields":text_fields}) in (401,403)
+    assert status(new_recipe, uid, {"fields":text_fields}) == 200
+    for denied in (None, "demo-otra"):
+        assert status(new_recipe, denied, {"fields":text_fields}) in (401,403)
+        assert status(new_recipe, denied, {"fields":{**text_fields, "archived":{"booleanValue":True}}}) in (401,403)
+    text_fields["title"] = {"stringValue":"Receta demo editada"}
+    assert status(new_recipe, uid, {"fields":text_fields}) == 200
+    for meal in ("comida", "cena"):
+        meal_fields = {"fields":{**fields["fields"], "slot":{"stringValue":meal}}}
+        meal_plan = store + "go_recipe_plans/" + date + "~" + meal + "~" + rid
+        for denied in (None, "demo-otra"):
+            assert status(meal_plan, denied, meal_fields) in (401,403)
+        assert status(meal_plan, uid, meal_fields) == 200  # create
+        assert status(meal_plan, uid, meal_fields) == 200  # update
+        for bad in ({"slot":{"stringValue":"otro"}}, {"slot":{"integerValue":"1"}},
+                    {"extra":{"booleanValue":True}}, {"date":{"stringValue":"2030/01/02"}}):
+            assert status(meal_plan, uid, {"fields":{**meal_fields["fields"], **bad}}) == 403
+        assert status(meal_plan + "x", uid, meal_fields) == 403
+        for denied in (None, "demo-otra"):
+            assert status(meal_plan, denied, method="DELETE") in (401,403)
+        assert status(meal_plan, uid, method="DELETE") == 200
+        assert status(plan, uid, meal_fields) == 403
+    assert status(new_recipe, uid, {"fields":{**text_fields, "photoCount":{"integerValue":"1"}}}) == 403
+    assert status(new_recipe, uid, {"fields":{**text_fields, "archived":{"booleanValue":True}}}) == 200
+    assert status(new_recipe, uid, method="DELETE") == 403
+    assert status(plan, uid, method="DELETE") == 200
     print("Permisos de ambas cuentas demo, validación de planes y fotos privadas verificados.")
