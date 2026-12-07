@@ -9,7 +9,7 @@ Pie: «Creado por Álvaro GT y sus minions». En la portada, `nav.home-links` ti
 | Ruta | Qué es |
 | --- | --- |
 | `/casa/` | App de casa (barra: Go, Tablón, Viajes, Plantas) |
-| `/go/` | Agenda de los niños |
+| `/go/` | Agenda y [Recetario](go/RECETARIO.md) con búsqueda y planificación por fecha y turno |
 | `/tablon/` | Tablón de tareas (tras login) |
 | `/viajes/` | Viajes |
 | `/plantas/` | Riego de las plantas |
@@ -52,6 +52,8 @@ Guardias de Pages (Node, `test/pages-guards.test.mjs`, sin red ni secretos):
 Cada guardia tiene un caso que falla a propósito bajo `testdata/pages-guards/` (excluido de Pages).
 
 El verde de CI no cubre los JSON vivos ni Firestore. Esos tests se saltan si falta el archivo o la cuenta de servicio (`OK (skipped=N)`). Con `-v` se ve el motivo.
+
+La prueba del recetario con emuladores se ejecuta a mano siguiendo la [guía de pruebas](go/RECETARIO.md).
 
 Solo en local (no van a git; en Actions no hay secretos):
 
