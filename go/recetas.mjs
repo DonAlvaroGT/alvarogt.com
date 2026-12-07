@@ -4,13 +4,39 @@ const recipeHash = id => '#recetas/' + id;
 const el = (tag, text) => Object.assign(document.createElement(tag), {textContent: text});
 const field = (doc, key) => doc.fields?.[key]?.stringValue || '';
 
+const slots = {comida:'Comida', cena:'Cena'};
+
+export function mostrarRecetario(active, route) {
+  return active && (route === 'recetas' || route.startsWith('recetas/'));
+}
+
+export function buscarRecetas(recipes, query) {
+  const term = query.trim().toLocaleLowerCase('es');
+  return [...recipes].filter(([, recipe]) =>
+    !recipe.archived && recipe.title.toLocaleLowerCase('es').includes(term));
+}
+
+export function planificarFecha(date, id, slot) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !validId(id) || !Object.hasOwn(slots,slot)) return null;
+  return {key:date + '~' + slot + '~' + id, plan:{date,id,slot}};
+}
+
+export function enlacesDelDia(plans, recipes, date) {
+  const links = [];
+  for (const [key, plan] of plans) {
+    if (plan.date === date && recipes.has(plan.id)) {
+      links.push({key,id:plan.id,href:recipeHash(plan.id),label:slots[plan.slot] || 'Sin turno'});
+    }
+  }
+  return links;
+}
+
 export function recetario({token, project, bucket, today, resize}) {
   const panel = document.querySelector('#recetario');
   const button = document.querySelector('#go-recetas');
   const days = document.querySelector('#days');
   let generation = 0, active = false, recipes = new Map(), plans = new Map();
   let loaded = false, failed = false, planState = 'loading';
-  const slots = {comida:'Comida', cena:'Cena'};
   const action = (text, click) => Object.assign(el('button', text), {type:'button', onclick:click});
 
   async function request(path, options = {}) {
@@ -37,9 +63,9 @@ export function recetario({token, project, bucket, today, resize}) {
     return docs;
   }
 
-  function link(id) {
+  function link(id, href = recipeHash(id)) {
     const a = el('a', recipes.get(id).title);
-    a.href = recipeHash(id);
+    a.href = href;
     return a;
   }
 
@@ -50,10 +76,8 @@ export function recetario({token, project, bucket, today, resize}) {
       const links = el('div', '');
       links.className = 'recetas-dia';
       if (planState === 'error') links.append(planWarning());
-      for (const [key, plan] of plans) {
-        if (plan.date !== card.dataset.date || !recipes.has(plan.id)) continue;
+      for (const {key,id,href,label} of enlacesDelDia(plans,recipes,card.dataset.date)) {
         const row = el('div','');
-        const label = slots[plan.slot] || 'Sin turno';
         row.append(el('strong',label));
         const remove = action('Quitar', async () => {
           const epoch = generation;
@@ -69,8 +93,8 @@ export function recetario({token, project, bucket, today, resize}) {
             remove.textContent = 'Reintentar quitar';
           }
         });
-        remove.setAttribute('aria-label', 'Quitar ' + recipes.get(plan.id).title + ' · ' + label);
-        row.append(link(plan.id), remove);
+        remove.setAttribute('aria-label', 'Quitar ' + recipes.get(id).title + ' · ' + label);
+        row.append(link(id,href), remove);
         links.append(row);
       }
       if (links.childElementCount) card.append(links);
@@ -193,7 +217,7 @@ export function recetario({token, project, bucket, today, resize}) {
     photoUrl = null;
     const route = location.hash.slice(1);
     panel.replaceChildren();
-    panel.hidden = !active || !(route === 'recetas' || route.startsWith('recetas/'));
+    panel.hidden = !mostrarRecetario(active,route);
     days.hidden = !panel.hidden;
     if (panel.hidden) return;
     const notice = el('div','');
@@ -211,9 +235,7 @@ export function recetario({token, project, bucket, today, resize}) {
       const results = el('div','');
       const search = () => {
         results.replaceChildren();
-        for (const [id, recipe] of recipes) {
-          if (!recipe.archived && recipe.title.toLocaleLowerCase('es').includes(input.value.trim().toLocaleLowerCase('es'))) results.append(link(id));
-        }
+        for (const [id] of buscarRecetas(recipes,input.value)) results.append(link(id));
         if (!results.childElementCount) results.append(el('p','Sin resultados'));
         resize();
       };
@@ -269,15 +291,15 @@ export function recetario({token, project, bucket, today, resize}) {
         status.setAttribute('role','status');
         add.onclick = async () => {
           const selected = date.value, epoch = generation;
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(selected)) { status.textContent = 'Elige una fecha.'; return; }
+          const assignment = planificarFecha(selected,id,slot.value);
+          if (!assignment) { status.textContent = 'Elige una fecha.'; return; }
           add.disabled = true;
           try {
-            const meal = slot.value;
-            const key = selected + '~' + meal + '~' + id;
+            const {key,plan} = assignment;
             await request('go_recipe_plans/' + key, {method:'PATCH',
-              body:JSON.stringify({fields:{date:{stringValue:selected},recipeId:{stringValue:id},slot:{stringValue:meal}}})});
+              body:JSON.stringify({fields:{date:{stringValue:selected},recipeId:{stringValue:id},slot:{stringValue:plan.slot}}})});
             if (epoch !== generation) return;
-            plans.set(key,{date:selected,id,slot:meal});
+            plans.set(key,plan);
             renderDays();
             status.textContent = 'Añadida al ' + selected + '.';
           } catch { status.textContent = 'No se pudo guardar la receta.'; }
