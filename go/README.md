@@ -2,6 +2,8 @@
 
 La página pinta Hoy y Mañana al abrir: tiempo (Open-Meteo), ropa de Nacho, extraescolares fijos (`casa_json/go_reglas`), comedor y viaje. Interruptor **Hoy | Semana | Próxima** dentro de Go (no es otra pestaña): Semana son lun–dom de la semana en curso; Próxima, lun–dom de la siguiente (Europe/Madrid). Recuerda la vista en `localStorage` (`go.vista`). `go_data` es opcional (EventKit). Sin agenda deportiva en la página (ni bloque de Hoy ni línea en Semana/Próxima).
 
+Consulta la [guía del recetario](RECETARIO.md) para gestionar fichas y planificar comidas y cenas.
+
 ## Contrato
 
 `go_reglas` tiene `schema_version: 1`, `timezone: Europe/Madrid` y `extraescolares` fijos. Fútbol Nacho lun+mié 16:30 desde 2026-09-21; Inglés con Dom jue 16:30 desde 2026-09-24; natación Mollete mié 18:30–19:00. Si `go_data` trae el mismo título, se queda el de EventKit (sin duplicar ni cambiar la hora).
