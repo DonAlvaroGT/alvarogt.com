@@ -97,6 +97,10 @@ export function setTablonQueueDot(on) {
   return !!on;
 }
 
+export function shouldOpenTablonQueue(btn) {
+  return btn?.dataset.view === 'tablon' && btn.classList.contains('has-queue');
+}
+
 export function readTablonQueueFromFrame(frame) {
   try {
     if (!frame || isFrameDead(frame)) return null;
@@ -435,7 +439,7 @@ function ensureTablonFrame() {
   return frame;
 }
 
-export function showView(name) {
+export function showView(name, { openQueue = false } = {}) {
   const view = TAB_NAMES.includes(name) ? name : 'go';
   rememberTab(view);
   const src = srcFor(view);
@@ -464,7 +468,9 @@ export function showView(name) {
     paintFrame(f, f.getAttribute('data-casa-view') === view);
   });
   markTab(view);
-  if (view === 'tablon') refreshTablonQueueDot();
+  if (view === 'tablon' && refreshTablonQueueDot() && openQueue) {
+    frame.contentWindow.postMessage({ casa: 'open-queue' }, location.origin);
+  }
   refreshViajesTripDot();
   refreshPlantasAlertaDot();
   if (view === 'viajes') applyViajesHoy(frame);
@@ -540,7 +546,7 @@ export function boot() {
   document.querySelector('#tabs')?.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-view]');
     if (!btn) return;
-    showView(btn.dataset.view);
+    showView(btn.dataset.view, { openQueue: shouldOpenTablonQueue(btn) });
     if (btn.dataset.view === 'go') onGoTabTap();
   });
   document.getElementById('mono-egg')?.addEventListener('pointerdown', dismissMonoEgg);

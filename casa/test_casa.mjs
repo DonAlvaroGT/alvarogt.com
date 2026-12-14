@@ -1,6 +1,6 @@
 import {
   isAdult, srcFor, tabFromPath, VIEWS,
-  showGate, showShell, showView,
+  boot, showGate, showShell, showView, shouldOpenTablonQueue,
   showExpiredOverlay, hideExpiredOverlay,
   isFrameDead, resumeActiveIfDead, reloadView,
   lastAdultHint, rememberAdult, HINT_KEY, googleParams, isStandaloneDisplay,
@@ -378,6 +378,63 @@ test('punto de Tablón solo si #queue-list ya tiene cola', () => {
   assert.equal(refreshTablonQueueDot(), true);
   assert.equal(d.tablon.querySelector('.tab-dot').hidden, false);
   assert.equal(d.go.getAttribute('aria-selected'), 'true');
+});
+
+test('tocar Tablón abre la cola solo con el punto de pendientes', (t) => {
+  const d = mockDom();
+  const origin = 'https://casa.example';
+  const previousWindow = globalThis.window;
+  const previousLocation = globalThis.location;
+  t.after(() => {
+    globalThis.window = previousWindow;
+    globalThis.location = previousLocation;
+  });
+  globalThis.window = { addEventListener() {} };
+  globalThis.location = { origin, hostname: 'casa.example' };
+  document.addEventListener = () => {};
+  let clickTab;
+  document.querySelector('#tabs').addEventListener = (type, listener) => {
+    if (type === 'click') clickTab = listener;
+  };
+  boot();
+  showShell();
+
+  const frame = d.scroller.querySelector('iframe[data-casa-view="tablon"]');
+  const queue = el();
+  const messages = [];
+  frame.contentDocument = {
+    body: {},
+    querySelector(sel) { return sel === '#queue-list' ? queue : null; }
+  };
+  frame.contentWindow = {
+    location: { href: `${origin}/tablon/` },
+    postMessage(data, targetOrigin) {
+      assert.equal(frame.style.display, 'block');
+      assert.equal(d.tablon.getAttribute('aria-selected'), 'true');
+      messages.push({ data, targetOrigin });
+    }
+  };
+
+  clickTab({ target: d.tablon });
+  assert.equal(shouldOpenTablonQueue(d.tablon), false);
+  assert.equal(d.tablon.getAttribute('aria-selected'), 'true');
+  assert.deepEqual(messages, []);
+
+  showView('viajes');
+  queue.appendChild(el({ className: 'queue-item' }));
+  refreshTablonQueueDot();
+  assert.equal(shouldOpenTablonQueue(d.tablon), true);
+  assert.equal(shouldOpenTablonQueue(d.viajes), false);
+
+  clickTab({ target: d.tablon });
+  assert.deepEqual(messages, [{ data: { casa: 'open-queue' }, targetOrigin: origin }]);
+
+  showView('tablon');
+  assert.equal(messages.length, 1);
+  queue.children.length = 0;
+  clickTab({ target: d.tablon });
+  assert.equal(messages.length, 1);
+  assert.equal(shouldOpenTablonQueue(d.tablon), false);
 });
 
 test('punto de Viajes si Go marca viaje hoy o mañana (Gugus Madrid)', () => {
