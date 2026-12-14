@@ -55,6 +55,7 @@ function el(init = {}) {
     contentWindow: init.contentWindow || null,
     contentDocument: init.contentDocument || null,
     classList: {
+      add(name) { classSet.add(name); },
       toggle(name, force) {
         if (force === true) classSet.add(name);
         else if (force === false) classSet.delete(name);
@@ -216,7 +217,7 @@ test('showView activa al toque y conserva los iframes al volver', () => {
   assert.equal(goFrame.getAttribute('loading'), 'eager');
   assert.equal(frameIsActive(goFrame), true);
   assert.equal(tablonFrame.src, '/tablon/');
-  assert.equal(tablonFrame.getAttribute('loading'), 'lazy');
+  assert.equal(tablonFrame.getAttribute('loading'), 'eager');
   assert.equal(tablonFrame.getAttribute('aria-hidden'), 'true');
   assert.equal(tablonFrame.getAttribute('inert'), '');
   assert.equal(d.go.getAttribute('aria-selected'), 'true');
@@ -270,7 +271,9 @@ test('la precarga espera al iframe visible y el reposo sin robar la pestaña', (
   assert.equal(idle.length, 1);
   idle.shift()();
   const tablon = d.scroller.children[1];
-  assert.equal(tablon.getAttribute('loading'), 'lazy');
+  assert.equal(tablon.getAttribute('loading'), 'eager');
+  assert.equal(tablon.classList.contains('is-warm'), true);
+  assert.equal(tablon.classList.contains('is-active'), false);
   tablon.contentWindow = { location: { pathname: '/tablon/' } };
   tablon.emit('load');
   assert.equal(d.go.getAttribute('aria-selected'), 'true');

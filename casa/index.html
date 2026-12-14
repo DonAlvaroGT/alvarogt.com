@@ -105,6 +105,9 @@
       pointer-events: auto;
       content-visibility: visible;
     }
+    #scroller iframe.is-warm {
+      content-visibility: visible;
+    }
     #tabs {
       flex: 0 0 auto;
       z-index: 20;
@@ -146,13 +149,14 @@
       color: var(--bg);
     }
     .tab-dot {
-      display: inline-block;
+      position: absolute;
+      top: 8px;
+      right: 10px;
       width: 7px;
       height: 7px;
-      margin-left: 5px;
+      margin: 0;
       border-radius: 50%;
       background: var(--accent);
-      vertical-align: 1px;
     }
     .tab-dot[hidden] { visibility: hidden; }
     #session-overlay {
@@ -223,6 +227,6 @@
     </svg>
     <span>primo listo</span>
   </button>
-  <script type="module" src="./app.js?v=20261214b"></script>
+  <script type="module" src="./app.js?v=20261214c"></script>
 </body>
 </html>

@@ -99,6 +99,10 @@ class CasaShellTests(unittest.TestCase):
     def test_lazy_iframes_overlay_resume(self):
         self.assertIn("createElement('iframe')", JS)
         self.assertIn("content-visibility: hidden", HTML)
+        self.assertIn("iframe.is-warm", HTML)
+        self.assertIn("setAttribute('loading', 'eager')", JS)
+        self.assertIn("position: absolute", HTML)
+        self.assertIn(".tab-dot", HTML)
         self.assertIn("paintFrame", JS)
         self.assertIn("pageshow", JS)
         self.assertIn("visibilitychange", JS)

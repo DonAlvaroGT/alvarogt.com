@@ -390,7 +390,8 @@ function bindFrame(frame) {
 
 function paintFrame(frame, on) {
   frame.classList.toggle('is-active', on);
-  frame.setAttribute('loading', on ? 'eager' : 'lazy');
+  frame.classList.add('is-warm');
+  frame.setAttribute('loading', 'eager');
   if (on) {
     frame.removeAttribute('inert');
     frame.removeAttribute('aria-hidden');
