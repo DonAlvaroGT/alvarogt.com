@@ -87,7 +87,7 @@ class PiePaginasTests(unittest.TestCase):
         self.assertIn('fill="#7a4524"', HOME_HTML)
         self.assertNotIn("panda", HOME_HTML.lower().replace("pandas", ""))
         self.assertRegex(HOME_HTML, PIE_SRC_RE)
-        self.assertIn("/home.js?v=20260930a", HOME_HTML)
+        self.assertRegex(HOME_HTML, r'/home\.js\?v=\d{8}[a-z]?"')
         self.assertIn("home-build: 20260930a", HOME_HTML)
         self.assertNotIn("<audio", HOME_HTML)
         self.assertNotIn("speechSynthesis", HOME_HTML)

@@ -119,7 +119,7 @@ class GoClientAuthHtmlTests(unittest.TestCase):
         self.assertIn("html.embedded", self.html)
         self.assertIn("parentOk", self.html)
         self.assertIn("__casaAuth", self.html)
-        self.assertIn("frame-size", self.html)
+        self.assertNotIn("scrollHeight", self.html)
         self.assertNotIn("sports-schema", self.html)
         self.assertNotIn("payload.window?.start!=='10:00'", self.html)
         self.assertNotIn("payload.window?.end!=='22:30'", self.html)

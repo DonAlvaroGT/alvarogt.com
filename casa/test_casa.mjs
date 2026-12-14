@@ -12,6 +12,7 @@ import {
   showMonoEgg, hideMonoEgg, onGoTabTap, dismissMonoEgg
 } from './app.js';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 test('pista de adulto es un correo, no una allowlist', () => {
@@ -42,6 +43,7 @@ test('la barra sigue el path del iframe', () => {
 function el(init = {}) {
   const attrs = { ...(init.attrs || {}) };
   const dataset = { ...(init.dataset || {}) };
+  const listeners = new Map();
   const classSet = new Set(String(init.className || '').split(/\s+/).filter(Boolean));
   const node = {
     hidden: !!init.hidden,
@@ -50,7 +52,6 @@ function el(init = {}) {
     className: init.className || '',
     dataset,
     children: init.children || [],
-    style: init.style || { display: '', height: '' },
     contentWindow: init.contentWindow || null,
     contentDocument: init.contentDocument || null,
     classList: {
@@ -84,6 +85,7 @@ function el(init = {}) {
       if (sel === 'button[aria-selected="true"]') {
         return this.children.find((c) => c.getAttribute('aria-selected') === 'true') || null;
       }
+      if (sel === '.queue-item') return this.children.find((c) => c.className === 'queue-item') || null;
       if (sel === '.tab-dot') {
         return this.children.find((c) => c.className === 'tab-dot') || null;
       }
@@ -112,7 +114,8 @@ function el(init = {}) {
       if (sel === '.casa-star') return this.children.filter((c) => c.className === 'casa-star');
       return [];
     },
-    addEventListener() {},
+    addEventListener(type, fn) { listeners.set(type, fn); },
+    emit(type) { listeners.get(type)?.(); },
     closest() { return this; }
   };
   return node;
@@ -161,7 +164,7 @@ function mockDom(opts = {}) {
   };
   globalThis.document = {
     createElement(tag) {
-      const node = el({ style: { display: 'none', height: '' } });
+      const node = el();
       node.tagName = String(tag || '').toUpperCase();
       return node;
     },
@@ -186,31 +189,45 @@ test('sin login no hay iframe ni barra', () => {
   assert.equal(d.status.textContent, 'Sin sesión');
 });
 
-test('Tablón listo al abrir; Viajes al toque; volver no recarga src', () => {
+function frameIsActive(frame) {
+  return frame.classList.contains('is-active');
+}
+
+function openAndWarmShell() {
+  const previous = globalThis.requestIdleCallback;
+  globalThis.requestIdleCallback = (task) => task();
+  try {
+    showShell();
+    for (const frame of document.querySelectorAll('#scroller iframe')) frame.emit('load');
+  } finally {
+    globalThis.requestIdleCallback = previous;
+  }
+}
+
+test('showView activa al toque y conserva los iframes al volver', () => {
   const d = mockDom();
   showGate();
-  showShell();
+  openAndWarmShell();
   assert.equal(d.gate.hidden, true);
   assert.equal(d.shell.hidden, false);
   assert.equal(d.scroller.children.length, 2);
-  const goFrame = d.scroller.children[0];
-  const tablonFrame = d.scroller.children[1];
-  assert.equal(goFrame.getAttribute('data-casa-view'), 'go');
+  const [goFrame, tablonFrame] = d.scroller.children;
   assert.equal(goFrame.src, '/go/');
-  assert.equal(goFrame.style.display, 'block');
-  assert.equal(goFrame.style.visibility, 'visible');
-  assert.equal(tablonFrame.getAttribute('data-casa-view'), 'tablon');
+  assert.equal(goFrame.getAttribute('loading'), 'eager');
+  assert.equal(frameIsActive(goFrame), true);
   assert.equal(tablonFrame.src, '/tablon/');
-  assert.equal(tablonFrame.style.display, 'none');
+  assert.equal(tablonFrame.getAttribute('loading'), 'lazy');
+  assert.equal(tablonFrame.getAttribute('aria-hidden'), 'true');
+  assert.equal(tablonFrame.getAttribute('inert'), '');
   assert.equal(d.go.getAttribute('aria-selected'), 'true');
-  assert.equal(d.scroller.children.some((f) => f.getAttribute('data-casa-view') === 'viajes'), false);
 
   showView('tablon');
   assert.equal(d.scroller.children.length, 2);
-  assert.equal(tablonFrame.src, '/tablon/');
-  assert.equal(tablonFrame.style.display, 'block');
-  assert.equal(goFrame.style.display, 'block');
-  assert.equal(goFrame.style.visibility, 'hidden');
+  assert.equal(frameIsActive(tablonFrame), true);
+  assert.equal(tablonFrame.getAttribute('loading'), 'eager');
+  assert.equal(tablonFrame.getAttribute('aria-hidden'), null);
+  assert.equal(tablonFrame.getAttribute('inert'), null);
+  assert.equal(frameIsActive(goFrame), false);
   assert.equal(d.tablon.getAttribute('aria-selected'), 'true');
   assert.equal(d.go.getAttribute('aria-selected'), 'false');
 
@@ -218,34 +235,138 @@ test('Tablón listo al abrir; Viajes al toque; volver no recarga src', () => {
   showView('go');
   assert.equal(d.scroller.children.length, 2);
   assert.equal(goFrame.src, '/go/?kept=1');
-  assert.equal(goFrame.style.display, 'block');
-  assert.equal(goFrame.style.visibility, 'visible');
-  assert.equal(tablonFrame.style.display, 'none');
+  assert.equal(frameIsActive(goFrame), true);
+  assert.equal(frameIsActive(tablonFrame), false);
 
   showView('viajes');
-  assert.equal(d.scroller.children.length, 3);
   const viajesFrame = d.scroller.children[2];
   assert.equal(viajesFrame.src, '/viajes/');
-  assert.equal(viajesFrame.style.display, 'block');
-  assert.equal(goFrame.style.display, 'block');
-  assert.equal(goFrame.style.visibility, 'hidden');
-  assert.equal(tablonFrame.style.display, 'none');
+  assert.equal(frameIsActive(viajesFrame), true);
 
   showView('plantas');
-  assert.equal(d.scroller.children.length, 4);
   const plantasFrame = d.scroller.children[3];
   assert.equal(plantasFrame.src, '/plantas/');
-  assert.equal(plantasFrame.style.display, 'block');
-  assert.equal(plantasFrame.style.position, 'absolute');
-  assert.equal(plantasFrame.style.inset, '0');
-  assert.equal(viajesFrame.style.display, 'none');
+  assert.equal(frameIsActive(plantasFrame), true);
+  assert.equal(frameIsActive(viajesFrame), false);
   assert.equal(d.plantas.getAttribute('aria-selected'), 'true');
   assert.equal(localStorage.getItem(TAB_KEY), 'plantas');
+  assert.equal(showView('otra'), '/go/');
+  assert.equal(frameIsActive(goFrame), true);
+  assert.equal(localStorage.getItem(TAB_KEY), 'go');
+});
+
+test('la precarga espera al iframe visible y el reposo sin robar la pestaña', (t) => {
+  const d = mockDom();
+  const idle = [];
+  const previous = globalThis.requestIdleCallback;
+  globalThis.requestIdleCallback = (task) => idle.push(task);
+  t.after(() => { globalThis.requestIdleCallback = previous; });
+
+  showShell();
+  assert.equal(d.scroller.children.length, 1);
+  assert.equal(idle.length, 0);
+  const [go] = d.scroller.children;
+  go.emit('load');
+  assert.equal(idle.length, 1);
+  idle.shift()();
+  const tablon = d.scroller.children[1];
+  assert.equal(tablon.getAttribute('loading'), 'lazy');
+  tablon.contentWindow = { location: { pathname: '/tablon/' } };
+  tablon.emit('load');
+  assert.equal(d.go.getAttribute('aria-selected'), 'true');
+
+  showView('viajes');
+  assert.equal(d.viajes.getAttribute('aria-selected'), 'true');
+  go.contentWindow = { location: { pathname: '/go/' } };
+  go.emit('load');
+  assert.equal(d.viajes.getAttribute('aria-selected'), 'true');
+});
+
+test('el punto del Tablón agrupa cambios de la cola montada tras el load', (t) => {
+  const d = mockDom();
+  const renders = [];
+  const originalRAF = globalThis.requestAnimationFrame;
+  const originalObserver = globalThis.MutationObserver;
+  t.after(() => {
+    globalThis.requestAnimationFrame = originalRAF;
+    globalThis.MutationObserver = originalObserver;
+  });
+  openAndWarmShell();
+  globalThis.requestAnimationFrame = (fn) => renders.push(fn);
+  let onMutation;
+  const observed = new Set();
+  globalThis.MutationObserver = class {
+    constructor(fn) { onMutation = fn; }
+    observe(node) { observed.add(node); }
+  };
+  const tablon = d.scroller.children[1];
+  const root = el();
+  let queue;
+  tablon.contentWindow = { location: { href: 'https://casa.example/tablon/', pathname: '/tablon/' } };
+  tablon.contentDocument = {
+    body: {},
+    querySelector(sel) { return sel === '#board-root' ? root : queue; }
+  };
+  tablon.emit('load');
+  renders.shift()();
+  assert.equal(observed.has(root), true);
+  assert.equal(d.tablon.querySelector('.tab-dot').hidden, true);
+
+  queue = el({ children: [el({ className: 'queue-item' })] });
+  onMutation();
+  onMutation();
+  assert.equal(renders.length, 1);
+  renders.shift()();
+  assert.equal(observed.has(queue), true);
+  assert.equal(d.tablon.querySelector('.tab-dot').hidden, false);
+});
+
+test('movimiento reducido y navegadores sin animaciones cambian de vista al instante', (t) => {
+  const d = mockDom();
+  const previous = globalThis.matchMedia;
+  t.after(() => { globalThis.matchMedia = previous; });
+  let reduce = true;
+  globalThis.matchMedia = (query) => {
+    assert.equal(query, '(prefers-reduced-motion: no-preference)');
+    return { matches: !reduce };
+  };
+  openAndWarmShell();
+  const [go, tablon] = d.scroller.children;
+  let animations = 0;
+  let cancellations = 0;
+  tablon.animate = (frames, options) => {
+    assert.equal(options.duration, 180);
+    assert.deepEqual(Object.keys(frames[0]), ['opacity', 'transform']);
+    animations++;
+    return { cancel() { cancellations++; } };
+  };
+
+  showView('tablon');
+  assert.equal(frameIsActive(tablon), true);
+  assert.equal(animations, 0);
+  reduce = false;
+  showView('go');
+  assert.equal(frameIsActive(go), true);
+  showView('tablon');
+  assert.equal(animations, 1);
+  showView('tablon');
+  assert.equal(animations, 1);
+  showView('go');
+  assert.equal(cancellations, 1);
+  assert.equal(frameIsActive(go), true);
+});
+
+test('Casa mantiene el manifiesto sin registrar un service worker', () => {
+  const js = readFileSync(new URL('./app.js', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+  assert.match(html, /rel="manifest"/);
+  assert.match(html, /app\.js\?v=\d{8}[a-z]?"/);
+  assert.doesNotMatch(js + html, /serviceWorker|service-worker/i);
 });
 
 test('sesión caducada: overlay, sin vaciar iframes ni el gate', () => {
   const d = mockDom();
-  showShell();
+  openAndWarmShell();
   showView('tablon');
   const goSrc = d.scroller.children[0].src;
   const tablonSrc = d.scroller.children[1].src;
@@ -268,7 +389,7 @@ test('sesión caducada: overlay, sin vaciar iframes ni el gate', () => {
 
 test('resume recarga solo la pestaña visible si está muerta', () => {
   const d = mockDom();
-  showShell();
+  openAndWarmShell();
   showView('tablon');
   const goFrame = d.scroller.children[0];
   const tablonFrame = d.scroller.children[1];
@@ -289,7 +410,7 @@ test('resume recarga solo la pestaña visible si está muerta', () => {
 
 test('resume no recarga si la visible sigue viva', () => {
   const d = mockDom();
-  showShell();
+  openAndWarmShell();
   const goFrame = d.scroller.children[0];
   const doc = { body: { childElementCount: 4 }, documentElement: {} };
   goFrame.contentDocument = doc;
@@ -305,29 +426,28 @@ test('restaura la última pestaña; si no hay valor, Go', () => {
   assert.deepEqual(TAB_NAMES, ['go', 'tablon', 'viajes', 'plantas']);
   const d = mockDom();
   assert.equal(lastTab(), 'go');
-  showShell();
+  openAndWarmShell();
   assert.equal(d.scroller.children[0].getAttribute('data-casa-view'), 'go');
   showView('viajes');
   assert.equal(localStorage.getItem(TAB_KEY), 'viajes');
   assert.equal(lastTab(), 'viajes');
   const d2 = mockDom({ keepTab: true });
-  showShell();
+  openAndWarmShell();
   assert.equal(d2.scroller.children.length, 3);
   assert.equal(d2.scroller.children[0].getAttribute('data-casa-view'), 'viajes');
   assert.equal(d2.scroller.children[0].src, '/viajes/');
   assert.equal(d2.scroller.children[1].getAttribute('data-casa-view'), 'go');
-  assert.equal(d2.scroller.children[1].style.display, 'block');
-  assert.equal(d2.scroller.children[1].style.visibility, 'hidden');
+  assert.equal(frameIsActive(d2.scroller.children[1]), false);
   assert.equal(d2.scroller.children[2].getAttribute('data-casa-view'), 'tablon');
   assert.equal(d2.scroller.children[2].src, '/tablon/');
   assert.equal(d2.viajes.getAttribute('aria-selected'), 'true');
   rememberTab('plantas');
   assert.equal(lastTab(), 'plantas');
   const d3 = mockDom({ keepTab: true });
-  showShell();
+  openAndWarmShell();
   assert.equal(d3.scroller.children[0].getAttribute('data-casa-view'), 'plantas');
   assert.equal(d3.scroller.children[0].src, '/plantas/');
-  assert.equal(d3.scroller.children[0].style.position, 'absolute');
+  assert.equal(frameIsActive(d3.scroller.children[0]), true);
   assert.equal(d3.plantas.getAttribute('aria-selected'), 'true');
   rememberTab('disney');
   assert.equal(lastTab(), 'plantas');
@@ -368,7 +488,7 @@ test('punto de Tablón solo si #queue-list ya tiene cola', () => {
   const deadFrame = el({ attrs: { 'data-casa-view': 'tablon' }, contentWindow: null, contentDocument: null });
   assert.equal(readTablonQueueFromFrame(deadFrame), null);
   const d = mockDom();
-  showShell();
+  openAndWarmShell();
   assert.equal(d.scroller.children.some((f) => f.getAttribute('data-casa-view') === 'tablon'), true);
   assert.equal(refreshTablonQueueDot(), false);
   assert.equal(d.tablon.querySelector('.tab-dot').hidden, true);
@@ -397,7 +517,7 @@ test('tocar Tablón abre la cola solo con el punto de pendientes', (t) => {
     if (type === 'click') clickTab = listener;
   };
   boot();
-  showShell();
+  openAndWarmShell();
 
   const frame = d.scroller.querySelector('iframe[data-casa-view="tablon"]');
   const queue = el();
@@ -409,7 +529,7 @@ test('tocar Tablón abre la cola solo con el punto de pendientes', (t) => {
   frame.contentWindow = {
     location: { href: `${origin}/tablon/` },
     postMessage(data, targetOrigin) {
-      assert.equal(frame.style.display, 'block');
+      assert.equal(frameIsActive(frame), true);
       assert.equal(d.tablon.getAttribute('aria-selected'), 'true');
       messages.push({ data, targetOrigin });
     }
@@ -439,7 +559,7 @@ test('tocar Tablón abre la cola solo con el punto de pendientes', (t) => {
 
 test('punto de Viajes si Go marca viaje hoy o mañana (Gugus Madrid)', () => {
   const d = mockDom();
-  showShell();
+  openAndWarmShell();
   assert.equal(d.viajes.querySelector('.tab-dot').hidden, true);
   const goFrame = d.scroller.children[0];
   const htmlOff = {
@@ -467,7 +587,7 @@ test('punto de Viajes si Go marca viaje hoy o mañana (Gugus Madrid)', () => {
 
 test('Viajes con punto abre Hoy; sin punto no fuerza Hoy', () => {
   const d = mockDom();
-  showShell();
+  openAndWarmShell();
   const goFrame = d.scroller.children[0];
   const htmlOn = {
     getAttribute(name) { return name === 'data-trip-soon' ? '1' : null; }
@@ -507,7 +627,7 @@ test('punto de Plantas si hay tarjeta amarilla o roja; gris/verde no; Firestore 
   assert.equal(base.riego_invierno_dias, 20);
 
   const d = mockDom();
-  showShell();
+  openAndWarmShell();
   assert.equal(d.plantas.querySelector('.tab-dot').hidden, true);
   applyPlantasSnapshot([{ ...base, ultimo_riego: '2026-09-26T10:00:00+02:00' }], now);
   assert.equal(d.plantas.classList.contains('has-plantas'), true);
@@ -561,7 +681,7 @@ test('punto de Plantas si hay tarjeta amarilla o roja; gris/verde no; Firestore 
 
 test('Go no pone punto por interés 5', () => {
   const d = mockDom();
-  showShell();
+  openAndWarmShell();
   assert.equal(d.go.querySelector('.tab-dot').hidden, true);
   assert.equal(d.go.classList.contains('has-hot'), false);
   const goFrame = d.scroller.children[0];
@@ -595,7 +715,7 @@ test('toque en Go enseña el mono; un toque lo quita; se va solo a 1,5 s; sin so
   };
   try {
     const d = mockDom();
-    showShell();
+    openAndWarmShell();
     assert.equal(d.egg.hidden, true);
     onGoTabTap();
     assert.equal(d.egg.hidden, false);
@@ -639,7 +759,7 @@ test('login_hint del último adulto, sin select_account', () => {
 
 test('Deporte y Mapa no abren iframe ni se restauran', () => {
   const d = mockDom();
-  showShell();
+  openAndWarmShell();
   showView('deporte');
   assert.equal(d.scroller.children.some((f) => f.getAttribute('data-casa-view') === 'deporte'), false);
   assert.equal(d.go.getAttribute('aria-selected'), 'true');

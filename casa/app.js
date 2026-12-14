@@ -14,6 +14,8 @@ export const HINT_KEY = 'casa.lastAdult';
 export const TAB_KEY = 'casa.lastTab';
 export const TAB_NAMES = ['go', 'tablon', 'viajes', 'plantas'];
 export const OPEN_TABS = ['go', 'tablon', 'viajes', 'plantas'];
+const readyFrames = new WeakSet();
+const pendingWarmups = new WeakSet();
 const TITLES = { go: 'Go', tablon: 'Tablón', viajes: 'Viajes', plantas: 'Plantas' };
 
 export function isAdult(email) {
@@ -82,7 +84,7 @@ export function queueHasPending(doc) {
   try {
     const list = doc && doc.querySelector('#queue-list');
     if (!list) return false;
-    return list.querySelectorAll('.queue-item').length > 0;
+    return !!list.querySelector('.queue-item');
   } catch {
     return false;
   }
@@ -93,7 +95,7 @@ export function setTablonQueueDot(on) {
   if (!btn) return false;
   btn.classList.toggle('has-queue', !!on);
   const dot = btn.querySelector('.tab-dot');
-  if (dot) dot.hidden = !on;
+  if (dot && dot.hidden === !!on) dot.hidden = !on;
   return !!on;
 }
 
@@ -105,7 +107,7 @@ export function readTablonQueueFromFrame(frame) {
   try {
     if (!frame || isFrameDead(frame)) return null;
     const doc = frame.contentDocument;
-    if (!doc || !doc.querySelector('#queue-list')) return null;
+    if (!doc || doc.querySelector('#board-root')?.hidden || !doc.querySelector('#queue-list')) return null;
     return queueHasPending(doc);
   } catch {
     return null;
@@ -128,7 +130,7 @@ export function setViajesTripDot(on) {
   if (!btn) return false;
   btn.classList.toggle('has-trip', !!on);
   const dot = btn.querySelector('.tab-dot');
-  if (dot) dot.hidden = !on;
+  if (dot && dot.hidden === !!on) dot.hidden = !on;
   return !!on;
 }
 
@@ -159,7 +161,7 @@ export function applyViajesHoy(frame) {
   try {
     const html = frame && frame.contentDocument && frame.contentDocument.documentElement;
     if (!html || typeof html.setAttribute !== 'function') return false;
-    html.setAttribute('data-viajes-vista', 'hoy');
+    if (html.getAttribute('data-viajes-vista') !== 'hoy') html.setAttribute('data-viajes-vista', 'hoy');
     return true;
   } catch {
     return false;
@@ -180,7 +182,7 @@ export function setPlantasAlertaDot(on) {
   if (!btn) return false;
   btn.classList.toggle('has-plantas', !!on);
   const dot = btn.querySelector('.tab-dot');
-  if (dot) dot.hidden = !on;
+  if (dot && dot.hidden === !!on) dot.hidden = !on;
   return !!on;
 }
 
@@ -279,7 +281,8 @@ export function showGate(statusText) {
 
 export function markTab(name) {
   document.querySelectorAll('#tabs button').forEach((btn) => {
-    btn.setAttribute('aria-selected', btn.dataset.view === name ? 'true' : 'false');
+    const selected = String(btn.dataset.view === name);
+    if (btn.getAttribute('aria-selected') !== selected) btn.setAttribute('aria-selected', selected);
   });
 }
 
@@ -314,166 +317,156 @@ export function dismissMonoEgg(e) {
   hideMonoEgg();
 }
 
-function bindFrame(frame) {
-  frame.addEventListener('load', () => {
-    try {
-      const path = frame.contentWindow?.location?.pathname;
-      if (path && path !== 'blank') markTab(tabFromPath(path));
-    } catch {}
-    if (frame.getAttribute('data-casa-view') === 'tablon') watchTablonQueue(frame);
-    if (frame.getAttribute('data-casa-view') === 'go') {
-      watchGoTripSoon(frame);
+function oncePerFrame(update) {
+  let pending = false;
+  return () => {
+    if (pending) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      update();
+      return;
     }
-    if (frame.getAttribute('data-casa-view') === 'viajes') applyViajesHoy(frame);
-    if (frame.getAttribute('data-casa-view') === 'plantas') watchPlantasAlerta(frame);
-  });
+    pending = true;
+    requestAnimationFrame(() => {
+      pending = false;
+      update();
+    });
+  };
+}
+
+function watchDot(frame, update, observe) {
+  try {
+    frame.dotObserver?.disconnect();
+    const doc = frame.contentDocument;
+    if (doc && typeof MutationObserver !== 'undefined') {
+      const refresh = oncePerFrame(() => {
+        if (frame.dotObserver !== observer) return;
+        observe(observer, doc);
+        update();
+      });
+      const observer = new MutationObserver(refresh);
+      frame.dotObserver = observer;
+      refresh();
+      return;
+    }
+  } catch {}
+  update();
 }
 
 function watchTablonQueue(frame) {
-  refreshTablonQueueDot();
-  try {
-    const doc = frame && frame.contentDocument;
-    const list = doc && doc.querySelector('#queue-list');
-    if (!list || typeof MutationObserver === 'undefined') return;
-    if (frame.__casaQueueObs) {
-      try { frame.__casaQueueObs.disconnect(); } catch {}
-    }
-    const obs = new MutationObserver(() => { refreshTablonQueueDot(); });
-    obs.observe(list, { childList: true, subtree: true });
-    frame.__casaQueueObs = obs;
-  } catch {}
+  watchDot(frame, refreshTablonQueueDot, (observer, doc) => {
+    const root = doc.querySelector('#board-root');
+    const list = doc.querySelector('#queue-list');
+    // La cola se monta después de iniciar sesión en el Tablón.
+    if (root) observer.observe(root, { childList: true, attributes: true, attributeFilter: ['hidden'] });
+    if (list) observer.observe(list, { childList: true });
+  });
 }
 
-function watchGoTripSoon(frame) {
-  refreshViajesTripDot();
-  try {
-    const html = frame && frame.contentDocument && frame.contentDocument.documentElement;
-    if (!html || typeof MutationObserver === 'undefined') return;
-    if (frame.__casaTripObs) {
-      try { frame.__casaTripObs.disconnect(); } catch {}
+function bindFrame(frame) {
+  frame.addEventListener('load', () => {
+    readyFrames.add(frame);
+    const view = frame.getAttribute('data-casa-view');
+    if (frame.classList.contains('is-active')) {
+      try {
+        const path = frame.contentWindow?.location?.pathname;
+        if (path && path !== 'blank') markTab(tabFromPath(path));
+      } catch {}
+      if (view === 'viajes') applyViajesHoy(frame);
     }
-    const obs = new MutationObserver(() => { refreshViajesTripDot(); });
-    obs.observe(html, { attributes: true, attributeFilter: ['data-trip-soon'] });
-    frame.__casaTripObs = obs;
-  } catch {}
-}
-
-function watchPlantasAlerta(frame) {
-  refreshPlantasAlertaDot();
-  try {
-    const doc = frame && frame.contentDocument;
-    const html = doc && doc.documentElement;
-    const list = doc && doc.querySelector('#list');
-    if (typeof MutationObserver === 'undefined') return;
-    if (frame.__casaPlantasObs) {
-      try { frame.__casaPlantasObs.disconnect(); } catch {}
+    if (view === 'tablon') watchTablonQueue(frame);
+    if (view === 'go') {
+      watchDot(frame, refreshViajesTripDot, (observer, doc) => {
+        observer.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-trip-soon'] });
+      });
     }
-    const obs = new MutationObserver(() => { refreshPlantasAlertaDot(); });
-    if (html) obs.observe(html, { attributes: true, attributeFilter: ['data-plantas-alerta'] });
-    if (list) obs.observe(list, { childList: true, subtree: true });
-    frame.__casaPlantasObs = obs;
-  } catch {}
+    if (view === 'plantas') {
+      watchDot(frame, refreshPlantasAlertaDot, (observer, doc) => {
+        observer.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-plantas-alerta'] });
+      });
+    }
+    scheduleWarmup();
+  });
 }
 
 function paintFrame(frame, on) {
-  const go = frame.getAttribute('data-casa-view') === 'go';
   frame.classList.toggle('is-active', on);
-  if (!frame.style) return;
-  if (go) {
-    frame.style.display = 'block';
-    frame.style.visibility = on ? 'visible' : 'hidden';
-    frame.style.pointerEvents = on ? 'auto' : 'none';
-    frame.style.zIndex = on ? '1' : '0';
+  frame.setAttribute('loading', on ? 'eager' : 'lazy');
+  if (on) {
+    frame.removeAttribute('inert');
+    frame.removeAttribute('aria-hidden');
   } else {
-    frame.style.display = on ? 'block' : 'none';
+    frame.setAttribute('inert', '');
+    frame.setAttribute('aria-hidden', 'true');
   }
 }
 
-function ensureGoFrame() {
-  const scroller = document.querySelector('#scroller');
-  if (!scroller) return null;
-  const existing = scroller.querySelector('iframe[data-casa-view="go"]');
-  if (existing) {
-    refreshViajesTripDot();
-    return existing;
-  }
+function ensureFrame(scroller, view, active) {
+  const existing = scroller.querySelector(`iframe[data-casa-view="${view}"]`);
+  if (existing) return existing;
   const frame = document.createElement('iframe');
-  frame.setAttribute('data-casa-view', 'go');
-  frame.setAttribute('title', TITLES.go);
-  frame.src = srcFor('go');
-  if (frame.style) {
-    frame.style.position = 'absolute';
-    frame.style.inset = '0';
-    frame.style.width = '100%';
-    frame.style.height = '100%';
-    frame.style.border = '0';
-  }
-  scroller.appendChild(frame);
+  frame.setAttribute('data-casa-view', view);
+  frame.setAttribute('title', TITLES[view]);
+  paintFrame(frame, active);
   bindFrame(frame);
-  paintFrame(frame, lastTab() === 'go');
+  frame.src = srcFor(view);
+  scroller.appendChild(frame);
   return frame;
 }
 
-function ensureTablonFrame() {
+function scheduleWarmup() {
+  const shell = document.querySelector('#shell');
   const scroller = document.querySelector('#scroller');
-  if (!scroller) return null;
-  const existing = scroller.querySelector('iframe[data-casa-view="tablon"]');
-  if (existing) {
-    refreshTablonQueueDot();
-    return existing;
-  }
-  const frame = document.createElement('iframe');
-  frame.setAttribute('data-casa-view', 'tablon');
-  frame.setAttribute('title', TITLES.tablon);
-  frame.src = srcFor('tablon');
-  if (frame.style) {
-    frame.style.position = 'absolute';
-    frame.style.inset = '0';
-    frame.style.width = '100%';
-    frame.style.height = '100%';
-    frame.style.border = '0';
-  }
-  scroller.appendChild(frame);
-  bindFrame(frame);
-  paintFrame(frame, lastTab() === 'tablon');
-  return frame;
+  if (!scroller || !shell || shell.hidden || document.visibilityState === 'hidden' || pendingWarmups.has(scroller)) return;
+  const active = scrollerFrames().find((frame) => frame.classList.contains('is-active'));
+  if (!readyFrames.has(active)) return;
+  const next = ['go', 'tablon'].find((view) => !scroller.querySelector(`iframe[data-casa-view="${view}"]`));
+  if (!next) return;
+  pendingWarmups.add(scroller);
+  const warm = () => {
+    pendingWarmups.delete(scroller);
+    const overlay = document.querySelector('#session-overlay');
+    if (shell.hidden || overlay?.hidden === false || document.visibilityState === 'hidden') return;
+    if (!active.classList.contains('is-active')) {
+      scheduleWarmup();
+      return;
+    }
+    ensureFrame(scroller, next, false);
+  };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(warm, { timeout: 1500 });
+  else if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(warm, 180));
 }
 
 export function showView(name, { openQueue = false } = {}) {
   const view = TAB_NAMES.includes(name) ? name : 'go';
-  rememberTab(view);
   const src = srcFor(view);
   const scroller = document.querySelector('#scroller');
   if (!scroller) {
+    if (lastTab() !== view) rememberTab(view);
     markTab(view);
     return src;
   }
-  let frame = scroller.querySelector(`iframe[data-casa-view="${view}"]`);
-  if (!frame) {
-    frame = document.createElement('iframe');
-    frame.setAttribute('data-casa-view', view);
-    frame.setAttribute('title', TITLES[view] || view);
-    frame.src = src;
-    if (frame.style) {
-      frame.style.position = 'absolute';
-      frame.style.inset = '0';
-      frame.style.width = '100%';
-      frame.style.height = '100%';
-      frame.style.border = '0';
+  const previous = scrollerFrames().find((frame) => frame.classList.contains('is-active'));
+  const frame = ensureFrame(scroller, view, true);
+  if (previous !== frame) {
+    if (previous) {
+      previous.tabAnimation?.cancel();
+      paintFrame(previous, false);
     }
-    scroller.appendChild(frame);
-    bindFrame(frame);
+    paintFrame(frame, true);
+    if (previous && readyFrames.has(frame) && globalThis.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) {
+      frame.tabAnimation = frame.animate?.(
+        [{ opacity: 0.8, transform: 'translateY(4px)' }, { opacity: 1, transform: 'translateY(0)' }],
+        { duration: 180, easing: 'ease-out' }
+      );
+    }
+    if (lastTab() !== view) rememberTab(view);
   }
-  scroller.querySelectorAll('iframe').forEach((f) => {
-    paintFrame(f, f.getAttribute('data-casa-view') === view);
-  });
   markTab(view);
-  if (view === 'tablon' && refreshTablonQueueDot() && openQueue) {
+  if (view === 'tablon' && openQueue && refreshTablonQueueDot()) {
     frame.contentWindow.postMessage({ casa: 'open-queue' }, location.origin);
   }
-  refreshViajesTripDot();
-  refreshPlantasAlertaDot();
   if (view === 'viajes') applyViajesHoy(frame);
+  scheduleWarmup();
   return src;
 }
 
@@ -485,8 +478,6 @@ export function showShell() {
   document.title = 'Casa · ' + houseName();
   hideExpiredOverlay();
   showView(lastTab());
-  ensureGoFrame();
-  ensureTablonFrame();
 }
 
 export function isFrameDead(frame) {
@@ -519,7 +510,7 @@ export function reloadView(name) {
 }
 
 export function resumeActiveIfDead() {
-  const frame = scrollerFrames().find((f) => f.classList.contains('is-active') || f.style.display !== 'none');
+  const frame = scrollerFrames().find((f) => f.classList.contains('is-active'));
   if (!frame) return false;
   if (!isFrameDead(frame)) return false;
   return reloadView(frame.getAttribute('data-casa-view') || 'go');
@@ -551,17 +542,13 @@ export function boot() {
   });
   document.getElementById('mono-egg')?.addEventListener('pointerdown', dismissMonoEgg);
 
-  window.addEventListener('message', (ev) => {
-    if (ev.origin !== location.origin) return;
-    if (!ev.data || ev.data.casa !== 'frame-size') return;
-    /* Altura la da el hueco del scroller, no el postMessage (banda negra). */
-  });
-
   window.addEventListener('pageshow', (ev) => {
-    if (ev.persisted) resumeActiveIfDead();
+    if (ev.persisted && liveShell()) resumeActiveIfDead();
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') resumeActiveIfDead();
+    if (document.visibilityState !== 'visible' || !liveShell()) return;
+    resumeActiveIfDead();
+    scheduleWarmup();
   });
 
   showGate('Acceso · comprobando');

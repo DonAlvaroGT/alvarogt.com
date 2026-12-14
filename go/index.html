@@ -26,7 +26,7 @@
     body {
       background: linear-gradient(180deg, #edf5fb 0%, #f8fbfd 28%, var(--cream) 52%);
       color: var(--ink);
-      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
     .wrap { width: min(980px, calc(100% - 36px)); margin: auto; }
     header {
@@ -184,7 +184,7 @@
   </div>
 <script src="/pie.js?v=20260930b"></script>
 <script type="module">
-  import { recetario } from './recetas.mjs?v=20261207a';
+  import { recetario } from './recetas.mjs?v=20261214';
   import { tripOn, tripLineText, tripSoon } from './trip_line.mjs?v=20260929a';
   import { menuDelDia } from './comedor.mjs?v=20260929a';
   import { formatPublicado } from './stamp.mjs?v=20260929a';
@@ -222,11 +222,6 @@
     try{return await window.parent.__casaAuth?.idToken?.()||null}catch{return null}
   }
   function parentOk(){if(!embedded)return false;try{return !!window.parent.__casaAuth?.ok?.()}catch{return false}}
-  function notifyCasaHeight(){
-    if(!embedded)return;
-    const h=Math.max(document.documentElement.scrollHeight,document.body.scrollHeight,400);
-    try{window.parent.postMessage({casa:'frame-size',height:h},location.origin)}catch{}
-  }
   async function casaDoc(id){
     if(fsApi&&db){
       try{
@@ -264,7 +259,7 @@
   let recipeBucket=null;
   let localUser=null, sessionVersion=0;
   const recipes=recetario({token:()=>localUser ? localUser.getIdToken() : parentOk() ? parentIdToken() : null,
-    project:()=>fsProject,bucket:()=>recipeBucket,today:()=>todayYmd,resize:notifyCasaHeight});
+    project:()=>fsProject,bucket:()=>recipeBucket,today:()=>todayYmd});
   function renderDays(){
     const vista=lastVista();
     markVista(vista);
@@ -274,9 +269,6 @@
     box.classList.toggle('is-week', vista!=='hoy');
     box.innerHTML=days.map(day=>card(day,dayLabel(vista,day.date,todayYmd),tripOn(viajesList,day.date),comedorPayload,vista)).join('');
     recipes.renderDays();
-    notifyCasaHeight();
-    requestAnimationFrame(notifyCasaHeight);
-    setTimeout(notifyCasaHeight,400);
   }
   function setTripSoonFlag(on){
     document.documentElement.setAttribute('data-trip-soon', on ? '1' : '0');
@@ -323,9 +315,6 @@
       const stamp=formatPublicado(data&&data.generated_at);
       if(stamp)document.querySelector('#updated').textContent=stamp;
     }catch{}
-    notifyCasaHeight();
-    requestAnimationFrame(notifyCasaHeight);
-    setTimeout(notifyCasaHeight,400);
   }
   document.querySelector('.vista-switch')?.addEventListener('click',e=>{
     const btn=e.target.closest('[data-vista]');

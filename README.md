@@ -25,7 +25,7 @@ Nada de claves, tokens, correos reales ni reglas de Firebase desplegadas. `tablo
 
 Abrir los HTML de cada carpeta; el login y los JSON necesitan el proyecto Firebase de casa.
 
-## Tests
+## Tests y rendimiento
 
 CI (GitHub Actions, `.github/workflows/test.yml`) corre Node y Python:
 
@@ -35,6 +35,10 @@ python3 -m unittest -v test_pie.py casa/test_casa.py mapa/test_mapa.py plantas/t
 python3 -m unittest discover -v -s go -p 'test_*.py'
 python3 -m unittest discover -v -s viajes -p 'test_*.py'
 ```
+
+En Casa, cambia de Go a Tablón tras dejar un momento para la precarga. Entra en Viajes y Plantas y vuelve a las pestañas ya abiertas para comprobar que conservan el estado y la posición. Con «Reducir movimiento» activado en el dispositivo, el cambio debe ser inmediato y sin animación.
+
+Casa precarga Go y Tablón en reposo después de cargar la pestaña visible. Al volver a una pestaña abierta, Casa reutiliza el iframe y aplica una entrada de 180 ms si el dispositivo permite animaciones. Los indicadores agrupan actualizaciones por fotograma y Go usa el espacio que le asigna Casa. Las listas de Viajes y Plantas aplazan el pintado de tarjetas fuera de pantalla. Las fotos de Plantas conservan las dimensiones, la carga diferida y la descodificación asíncrona.
 
 Guardias de Pages (Node, `test/pages-guards.test.mjs`, sin red ni secretos):
 
