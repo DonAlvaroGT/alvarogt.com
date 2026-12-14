@@ -103,6 +103,9 @@
       min-height: 350px;
       padding: 24px;
     }
+    @media screen {
+      .days > article { content-visibility: auto; contain-intrinsic-block-size: auto 300px; }
+    }
     .date { color: var(--gold); font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; }
     .day-name { color: var(--navy); font: 400 2.2rem/1 Georgia, serif; margin: 34px 0 20px; }
     .viaje { color: var(--gold); font-size: .86rem; line-height: 1.45; margin: -8px 0 16px; }

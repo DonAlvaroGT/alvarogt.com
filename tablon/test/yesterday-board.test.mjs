@@ -88,7 +88,7 @@ assert.notEqual(awardPoints(validated, daily, 'Nacho').awardId, 'task-1:2026-09-
 const rejected = applyCommand(marked, commandFor('undo_done', adult, daily, marked, 'y-rej'));
 assert.equal(rejected.status, 'pending', 'rechazar ayer vuelve a abierta');
 
-const start = html.indexOf('const madridDateKey=');
+const start = html.indexOf('const madridKeyFormatter =');
 const end = html.indexOf('const toast=', start);
 assert.ok(start > 0 && end > start, 'helpers de día presentes');
 const context = { Intl, Date, Object, Set, Number, String, Array, boardDay: 'today', taskIsAvailableToday: (task, date) => task.frequency !== 'weekly' };

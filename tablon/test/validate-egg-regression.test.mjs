@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { board, gate, html } from './source.mjs';
 
-assert.match(board, /tablon-build: 20260930b-priv/, 'marcador de cache-bust del huevo');
+assert.match(board, /tablon-build: 20261214a-priv/, 'marcador de cache-bust del huevo');
 assert.match(board, /function flashValidateEgg/, 'el 🙊 se pinta en JS, no en HTML público');
 assert.match(board, /window\.tablonFlashValidateEgg/, 'queda colgado para el clic de Validar');
 assert.match(board, /if \(!window\.tablonAdult\) return/, 'niños no ven el 🙊');

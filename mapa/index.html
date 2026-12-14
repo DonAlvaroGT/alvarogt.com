@@ -58,18 +58,21 @@
     .filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 10px; }
     .filters button[aria-selected="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
     #map-wrap {
+      --map-height: min(70vh, 640px);
       flex: 1;
       min-height: 52vh;
       border: 4px solid #17324d;
       border-radius: 8px;
       overflow: hidden;
+      content-visibility: auto;
+      contain-intrinsic-block-size: var(--map-height);
       box-shadow: var(--shadow);
       background:
         repeating-linear-gradient(90deg, #b9e4c9 0 8px, #a8dcc0 8px 16px),
         repeating-linear-gradient(0deg, #9fd0e8 0 8px, #8ec4e0 8px 16px);
       image-rendering: pixelated;
     }
-    #map { width: 100%; height: min(70vh, 640px); background: #9fd0e8; }
+    #map { width: 100%; height: var(--map-height); background: #9fd0e8; }
     .leaflet-container { font: inherit; }
     .pin {
       width: 18px; height: 24px; image-rendering: pixelated;
@@ -100,7 +103,8 @@
     html.embedded #gate { min-height: 0; padding: 28px 16px; }
     html.embedded .top { padding: 16px 0 12px; }
     html.embedded .top h1 { font-size: clamp(2.1rem, 9vw, 3.4rem); }
-    html.embedded #map { height: min(62vh, 560px); }
+    html.embedded #map-wrap { --map-height: min(62vh, 560px); }
+    @media (prefers-reduced-motion: reduce) { .pin.rojo { animation: none; } }
     @media (max-width: 560px) { .top { flex-direction: column; align-items: start; } }
   </style>
 </head>
@@ -137,6 +141,6 @@
   <footer class="shell">Creado por Álvaro GT y sus minions</footer>
   <script src="/pie.js?v=20260930b"></script>
   <script src="./lib/leaflet.js"></script>
-  <script type="module" src="./app.js?v=20261019a"></script>
+  <script type="module" src="./app.js?v=20261214a"></script>
 </body>
 </html>

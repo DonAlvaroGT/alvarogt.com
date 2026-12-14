@@ -105,6 +105,7 @@
     .quien-chip[aria-pressed="true"] { border-color: var(--navy); color: var(--navy); background: var(--sky); }
     .month-grids { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
     .month-box { background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow); padding: 18px 16px 16px; min-width: 0; }
+    .month-box { content-visibility: auto; contain-intrinsic-block-size: auto 300px; }
     .month-box h3 { color: var(--navy); font: 400 1.45rem/1.1 Georgia, serif; margin: 0 0 12px; text-transform: capitalize; }
     .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
     .cal-dow, .cal-day { min-width: 0; text-align: center; font-variant-numeric: tabular-nums; }

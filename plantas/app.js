@@ -226,16 +226,16 @@ function paintFicha() {
   if (!wrap || !body) return;
   if (!fichaId) {
     wrap.hidden = true;
-    body.innerHTML = '';
+    updateHtml(body, '');
     return;
   }
   const p = plantas.find((x) => x.id === fichaId);
   if (!p) {
     wrap.hidden = true;
-    body.innerHTML = '';
+    updateHtml(body, '');
     return;
   }
-  body.innerHTML = fichaHtml(p, new Date(), tiempo);
+  updateHtml(body, fichaHtml(p, new Date(), tiempo));
   wrap.hidden = false;
 }
 
@@ -263,10 +263,17 @@ function onPopFicha() {
   paintFicha();
 }
 
+const lastHtml = new WeakMap();
+function updateHtml(element, html) {
+  if (lastHtml.get(element) === html) return;
+  element.innerHTML = html;
+  lastHtml.set(element, html);
+}
+
 function paint() {
   const box = $('#list');
   if (!box) return;
-  box.innerHTML = renderList(plantas, filtro);
+  updateHtml(box, renderList(plantas, filtro));
   setAlertaAttr();
   paintFicha();
 }
@@ -281,7 +288,7 @@ function listenPlantas() {
   }, (err) => {
     console.error('plantas', err);
     const box = $('#list');
-    if (box) box.innerHTML = '<p class="empty">Sin permiso de plantas. Falta el bloque plantas_casa en rules.</p>';
+    if (box) updateHtml(box, '<p class="empty">Sin permiso de plantas. Falta el bloque plantas_casa en rules.</p>');
   });
 }
 
@@ -467,7 +474,7 @@ function showGate(msg) {
   $('#google-sign-out').hidden = true;
   $('#google-status').textContent = msg || 'Sin sesión';
   const box = $('#list');
-  if (box) box.innerHTML = '';
+  if (box) updateHtml(box, '');
   paintFicha();
 }
 

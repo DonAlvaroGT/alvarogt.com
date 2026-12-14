@@ -40,6 +40,8 @@ En Casa, cambia de Go a Tablón tras dejar un momento para la precarga. Entra en
 
 Casa precarga Go y Tablón en reposo después de cargar la pestaña visible. Al volver a una pestaña abierta, Casa reutiliza el iframe y aplica una entrada de 180 ms si el dispositivo permite animaciones. Los indicadores agrupan actualizaciones por fotograma y Go usa el espacio que le asigna Casa. Las listas de Viajes y Plantas aplazan el pintado de tarjetas fuera de pantalla. Las fotos de Plantas conservan las dimensiones, la carga diferida y la descodificación asíncrona.
 
+Tablón agrupa los repintados de Firestore en uno por fotograma.
+
 Guardias de Pages (Node, `test/pages-guards.test.mjs`, sin red ni secretos):
 
 - **Exclude:** `git ls-files` no puede dejar un `.py`, `test_`, `.test.mjs`, `README.md` (fuera del raíz) o `seed_` publicable si no está en `exclude` de `_config.yml`. Lista blanca explícita en `scripts/pages-guards.mjs` (`PUBLISH_ALLOWLIST`).
