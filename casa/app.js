@@ -12,6 +12,7 @@ export const HOSTS = [
 ];
 export const HINT_KEY = 'casa.lastAdult';
 export const TAB_KEY = 'casa.lastTab';
+export const HOY_KEY = 'casa.hoyPanel';
 export const TAB_NAMES = ['go', 'tablon', 'viajes', 'plantas'];
 export const OPEN_TABS = ['go', 'tablon', 'viajes', 'plantas'];
 const readyFrames = new WeakSet();
@@ -78,6 +79,19 @@ export function lastTab() {
 export function rememberTab(name) {
   if (!TAB_NAMES.includes(name)) return;
   try { localStorage.setItem(TAB_KEY, name); } catch {}
+}
+
+export function lastHoy() {
+  try {
+    const v = String((globalThis.localStorage && localStorage.getItem(HOY_KEY)) || '');
+    if (v === '0') return false;
+    if (v === '1') return true;
+  } catch {}
+  return true;
+}
+
+export function rememberHoy(on) {
+  try { localStorage.setItem(HOY_KEY, on ? '1' : '0'); } catch {}
 }
 
 export function queueHasPending(doc) {
@@ -489,7 +503,8 @@ export function showView(name, { openQueue = false, showDay = false } = {}) {
   const src = srcFor(view);
   const scroller = document.querySelector('#scroller');
   if (!scroller) {
-    if (lastTab() !== view) rememberTab(view);
+    rememberTab(view);
+    rememberHoy(view === 'go' && !showDay);
     markTab(view);
     return src;
   }
@@ -514,6 +529,8 @@ export function showView(name, { openQueue = false, showDay = false } = {}) {
     }
     if (lastTab() !== view) rememberTab(view);
   }
+  rememberTab(view);
+  rememberHoy(showHoy);
   markTab(view);
   if (view === 'tablon' && openQueue && refreshTablonQueueDot()) {
     frame.contentWindow.postMessage({ casa: 'open-queue' }, location.origin);
@@ -526,7 +543,14 @@ export function showView(name, { openQueue = false, showDay = false } = {}) {
 export function openTab(name) {
   const openQueue = name === 'tablon' &&
     shouldOpenTablonQueue(document.querySelector('#tabs button[data-view="tablon"]'));
-  return showView(name, { openQueue, showDay: name === 'go' });
+  if (name === 'go') {
+    if (isHoyVisible()) return showView('go', { showDay: true });
+    const scroller = document.querySelector('#scroller');
+    const go = scroller && scroller.querySelector('iframe[data-casa-view="go"]');
+    if (go && go.classList.contains('is-active')) return showView('go');
+    return showView('go', { showDay: true });
+  }
+  return showView(name, { openQueue });
 }
 
 export function onHoyCard(kind) {
@@ -545,7 +569,9 @@ export function showShell() {
   if (shell) shell.hidden = false;
   document.title = 'Casa · ' + houseName();
   hideExpiredOverlay();
-  showView('go');
+  const tab = lastTab();
+  if (tab === 'go' && lastHoy()) showView('go');
+  else showView(tab, { showDay: tab === 'go' });
 }
 
 export function isFrameDead(frame) {

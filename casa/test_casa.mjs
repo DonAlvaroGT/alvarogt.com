@@ -5,7 +5,7 @@ import {
   showExpiredOverlay, hideExpiredOverlay,
   isFrameDead, resumeActiveIfDead, reloadView,
   lastAdultHint, rememberAdult, HINT_KEY, googleParams, isStandaloneDisplay,
-  lastTab, rememberTab, TAB_KEY, TAB_NAMES,
+  lastTab, rememberTab, TAB_KEY, TAB_NAMES, HOY_KEY, lastHoy, rememberHoy,
   queueHasPending, setTablonQueueDot, readTablonQueueFromFrame, refreshTablonQueueDot,
   setViajesTripDot, readTripSoonFromGoFrame, refreshViajesTripDot, applyViajesHoy,
   plantasNeedDot, setPlantasAlertaDot, cardsNeedDot, readPlantasAlertaFromFrame,
@@ -214,28 +214,30 @@ function openAndWarmShell() {
   }
 }
 
-test('Casa abre en Hoy aunque hubiera otra pestaña guardada; Día muestra el iframe de Go', () => {
+test('Casa restaura la última pestaña; Hoy y Go se alternan', () => {
   const d = mockDom();
   rememberTab('viajes');
+  rememberHoy(false);
+  showShell();
+  assert.equal(isHoyVisible(), false);
+  assert.equal(d.viajes.getAttribute('aria-selected'), 'true');
+  assert.equal(d.scroller.querySelector('iframe[data-casa-view="viajes"]').src, '/viajes/');
+
+  const d2 = mockDom();
   showShell();
   assert.equal(isHoyVisible(), true);
-  assert.equal(d.scroller.hidden, true);
-  assert.equal(d.go.getAttribute('aria-selected'), 'true');
-  assert.equal(d.viajes.getAttribute('aria-selected'), 'false');
-  assert.equal(d.scroller.querySelector('iframe[data-casa-view="viajes"]'), null);
+  assert.equal(d2.go.getAttribute('aria-selected'), 'true');
 
   onHoyCard('dia');
   assert.equal(isHoyVisible(), false);
-  assert.equal(d.scroller.hidden, false);
-  assert.equal(d.go.getAttribute('aria-selected'), 'true');
-  const frame = d.scroller.querySelector('iframe[data-casa-view="go"]');
+  const frame = d2.scroller.querySelector('iframe[data-casa-view="go"]');
   assert.equal(frame.src, '/go/');
   assert.equal(frameIsActive(frame), true);
+  assert.equal(lastHoy(), false);
 
   openTab('go');
-  assert.equal(isHoyVisible(), false);
-  assert.equal(d.scroller.hidden, false);
-  assert.equal(d.scroller.querySelector('iframe[data-casa-view="go"]'), frame);
+  assert.equal(isHoyVisible(), true);
+  assert.equal(lastHoy(), true);
 });
 
 test('Hoy refleja los avisos y abre Viajes y Plantas', () => {
@@ -577,7 +579,7 @@ test('la tarjeta y la pestaña Tablón abren el mismo iframe y su cola si hay pe
   d.hoy.emit('click', { target: el({ dataset: { hoyCard: 'dia' } }) });
   assert.equal(isHoyVisible(), false);
   clickTab({ target: d.go });
-  assert.equal(isHoyVisible(), false);
+  assert.equal(isHoyVisible(), true);
   hideMonoEgg();
 
   const frame = d.scroller.querySelector('iframe[data-casa-view="tablon"]');
