@@ -1,10 +1,11 @@
 import {
   isAdult, srcFor, tabFromPath, VIEWS,
-  boot, showGate, showShell, showView, shouldOpenTablonQueue,
+  boot, showGate, showShell, showView, openTab, shouldOpenTablonQueue,
+  isHoyVisible, paintHoy, onHoyCard,
   showExpiredOverlay, hideExpiredOverlay,
   isFrameDead, resumeActiveIfDead, reloadView,
   lastAdultHint, rememberAdult, HINT_KEY, googleParams, isStandaloneDisplay,
-  lastTab, rememberTab, TAB_KEY, TAB_NAMES,
+  lastTab, rememberTab, TAB_KEY, TAB_NAMES, HOY_KEY, lastHoy, rememberHoy,
   queueHasPending, setTablonQueueDot, readTablonQueueFromFrame, refreshTablonQueueDot,
   setViajesTripDot, readTripSoonFromGoFrame, refreshViajesTripDot, applyViajesHoy,
   plantasNeedDot, setPlantasAlertaDot, cardsNeedDot, readPlantasAlertaFromFrame,
@@ -27,7 +28,9 @@ test('cuatro destinos, sin Deporte ni Mapa', () => {
   assert.equal(srcFor('plantas'), '/plantas/');
   assert.equal(srcFor('mapa'), '/go/');
   assert.equal(srcFor('deporte'), '/go/');
+  assert.equal(srcFor('hoy'), '/go/');
   assert.equal(srcFor('nope'), '/go/');
+  assert.deepEqual(TAB_NAMES, ['go', 'tablon', 'viajes', 'plantas']);
   assert.deepEqual(VIEWS, { go: '/go/', tablon: '/tablon/', viajes: '/viajes/', plantas: '/plantas/' });
 });
 
@@ -116,23 +119,22 @@ function el(init = {}) {
       return [];
     },
     addEventListener(type, fn) { listeners.set(type, fn); },
-    emit(type) { listeners.get(type)?.(); },
+    emit(type, event) { listeners.get(type)?.(event); },
     closest() { return this; }
   };
   return node;
 }
 
-function mockDom(opts = {}) {
-  if (!opts.keepTab) {
-    const store = {};
-    globalThis.localStorage = {
-      getItem(k) { return Object.hasOwn(store, k) ? store[k] : null; },
-      setItem(k, v) { store[k] = String(v); }
-    };
-  }
+function mockDom() {
+  const store = {};
+  globalThis.localStorage = {
+    getItem(k) { return Object.hasOwn(store, k) ? store[k] : null; },
+    setItem(k, v) { store[k] = String(v); }
+  };
   const gate = el();
   const shell = el({ hidden: true });
-  const scroller = el({ children: [] });
+  const hoy = el({ hidden: true });
+  const scroller = el();
   const overlay = el({ hidden: true });
   const egg = el({ hidden: true });
   const status = el({ textContent: '' });
@@ -153,6 +155,10 @@ function mockDom(opts = {}) {
   const nodes = {
     '#gate': gate,
     '#shell': shell,
+    '#hoy': hoy,
+    '#hoy-cola': el(),
+    '#hoy-viaje': el(),
+    '#hoy-riego': el(),
     '#scroller': scroller,
     '#session-overlay': overlay,
     '#mono-egg': egg,
@@ -180,7 +186,7 @@ function mockDom(opts = {}) {
     },
     visibilityState: 'visible'
   };
-  return { gate, shell, scroller, overlay, egg, status, go, tablon, viajes, plantas, regada };
+  return { gate, shell, hoy, scroller, overlay, egg, status, go, tablon, viajes, plantas, regada };
 }
 
 test('sin login no hay iframe ni barra', () => {
@@ -188,6 +194,7 @@ test('sin login no hay iframe ni barra', () => {
   showGate('Sin sesión');
   assert.equal(d.gate.hidden, false);
   assert.equal(d.shell.hidden, true);
+  assert.equal(isHoyVisible(), false);
   assert.equal(d.scroller.children.length, 0);
   assert.equal(d.status.textContent, 'Sin sesión');
 });
@@ -206,6 +213,67 @@ function openAndWarmShell() {
     globalThis.requestIdleCallback = previous;
   }
 }
+
+test('Casa restaura la última pestaña; Hoy y Go se alternan', () => {
+  const d = mockDom();
+  rememberTab('viajes');
+  rememberHoy(false);
+  showShell();
+  assert.equal(isHoyVisible(), false);
+  assert.equal(d.viajes.getAttribute('aria-selected'), 'true');
+  assert.equal(d.scroller.querySelector('iframe[data-casa-view="viajes"]').src, '/viajes/');
+
+  const d2 = mockDom();
+  showShell();
+  assert.equal(isHoyVisible(), true);
+  assert.equal(d2.go.getAttribute('aria-selected'), 'true');
+
+  onHoyCard('dia');
+  assert.equal(isHoyVisible(), false);
+  const frame = d2.scroller.querySelector('iframe[data-casa-view="go"]');
+  assert.equal(frame.src, '/go/');
+  assert.equal(frameIsActive(frame), true);
+  assert.equal(lastHoy(), false);
+
+  openTab('go');
+  assert.equal(isHoyVisible(), true);
+  assert.equal(lastHoy(), true);
+});
+
+test('Hoy refleja los avisos y abre Viajes y Plantas', () => {
+  const d = mockDom();
+  showShell();
+  const status = (kind) => document.getElementById(`hoy-${kind}`).textContent;
+  assert.equal(status('cola'), 'Nada pendiente');
+  assert.equal(status('viaje'), 'Sin viaje cerca');
+  assert.equal(status('riego'), 'Plantas al día');
+
+  setTablonQueueDot(true);
+  setViajesTripDot(true);
+  applyPlantasSnapshot([{
+    id: 'p1', nombre: 'Ejemplo', riego_verano_dias: 10, riego_invierno_dias: 20,
+    ultimo_riego: '2020-01-01T10:00:00+01:00'
+  }]);
+  assert.equal(status('cola'), 'Hay cola por validar');
+  assert.equal(status('viaje'), 'Hoy o mañana hay viaje');
+  assert.equal(status('riego'), 'Regada · Ejemplo');
+
+  onHoyCard('viaje');
+  assert.equal(isHoyVisible(), false);
+  assert.equal(frameIsActive(d.scroller.querySelector('iframe[data-casa-view="viajes"]')), true);
+  showView('go');
+  onHoyCard('riego');
+  assert.equal(isHoyVisible(), false);
+  assert.equal(frameIsActive(d.scroller.querySelector('iframe[data-casa-view="plantas"]')), true);
+
+  setTablonQueueDot(false);
+  setViajesTripDot(false);
+  applyPlantasSnapshot([]);
+  paintHoy();
+  assert.equal(status('cola'), 'Nada pendiente');
+  assert.equal(status('viaje'), 'Sin viaje cerca');
+  assert.equal(status('riego'), 'Plantas al día');
+});
 
 test('showView activa al toque y conserva los iframes al volver', () => {
   const d = mockDom();
@@ -426,7 +494,7 @@ test('resume no recarga si la visible sigue viva', () => {
   assert.equal(goFrame.src, '/go/?kept=1');
 });
 
-test('restaura la última pestaña; si no hay valor, Go', () => {
+test('guarda la pestaña elegida y usa Go si el valor no es válido', () => {
   assert.equal(TAB_KEY, 'casa.lastTab');
   assert.deepEqual(TAB_NAMES, ['go', 'tablon', 'viajes', 'plantas']);
   const d = mockDom();
@@ -436,24 +504,8 @@ test('restaura la última pestaña; si no hay valor, Go', () => {
   showView('viajes');
   assert.equal(localStorage.getItem(TAB_KEY), 'viajes');
   assert.equal(lastTab(), 'viajes');
-  const d2 = mockDom({ keepTab: true });
-  openAndWarmShell();
-  assert.equal(d2.scroller.children.length, 3);
-  assert.equal(d2.scroller.children[0].getAttribute('data-casa-view'), 'viajes');
-  assert.equal(d2.scroller.children[0].src, '/viajes/');
-  assert.equal(d2.scroller.children[1].getAttribute('data-casa-view'), 'go');
-  assert.equal(frameIsActive(d2.scroller.children[1]), false);
-  assert.equal(d2.scroller.children[2].getAttribute('data-casa-view'), 'tablon');
-  assert.equal(d2.scroller.children[2].src, '/tablon/');
-  assert.equal(d2.viajes.getAttribute('aria-selected'), 'true');
   rememberTab('plantas');
   assert.equal(lastTab(), 'plantas');
-  const d3 = mockDom({ keepTab: true });
-  openAndWarmShell();
-  assert.equal(d3.scroller.children[0].getAttribute('data-casa-view'), 'plantas');
-  assert.equal(d3.scroller.children[0].src, '/plantas/');
-  assert.equal(frameIsActive(d3.scroller.children[0]), true);
-  assert.equal(d3.plantas.getAttribute('aria-selected'), 'true');
   rememberTab('disney');
   assert.equal(lastTab(), 'plantas');
   localStorage.setItem(TAB_KEY, 'nope');
@@ -505,7 +557,7 @@ test('punto de Tablón solo si #queue-list ya tiene cola', () => {
   assert.equal(d.go.getAttribute('aria-selected'), 'true');
 });
 
-test('tocar Tablón abre la cola solo con el punto de pendientes', (t) => {
+test('la tarjeta y la pestaña Tablón abren el mismo iframe y su cola si hay pendientes', (t) => {
   const d = mockDom();
   const origin = 'https://casa.example';
   const previousWindow = globalThis.window;
@@ -523,6 +575,12 @@ test('tocar Tablón abre la cola solo con el punto de pendientes', (t) => {
   };
   boot();
   openAndWarmShell();
+
+  d.hoy.emit('click', { target: el({ dataset: { hoyCard: 'dia' } }) });
+  assert.equal(isHoyVisible(), false);
+  clickTab({ target: d.go });
+  assert.equal(isHoyVisible(), true);
+  hideMonoEgg();
 
   const frame = d.scroller.querySelector('iframe[data-casa-view="tablon"]');
   const queue = el();
@@ -545,20 +603,24 @@ test('tocar Tablón abre la cola solo con el punto de pendientes', (t) => {
   assert.equal(d.tablon.getAttribute('aria-selected'), 'true');
   assert.deepEqual(messages, []);
 
-  showView('viajes');
+  showView('go');
   queue.appendChild(el({ className: 'queue-item' }));
   refreshTablonQueueDot();
   assert.equal(shouldOpenTablonQueue(d.tablon), true);
   assert.equal(shouldOpenTablonQueue(d.viajes), false);
 
-  clickTab({ target: d.tablon });
+  d.hoy.emit('click', { target: el({ dataset: { hoyCard: 'tablon' } }) });
+  assert.equal(isHoyVisible(), false);
+  assert.equal(d.scroller.hidden, false);
   assert.deepEqual(messages, [{ data: { casa: 'open-queue' }, targetOrigin: origin }]);
 
+  clickTab({ target: d.tablon });
+  assert.equal(messages.length, 2);
   showView('tablon');
-  assert.equal(messages.length, 1);
+  assert.equal(messages.length, 2);
   queue.children.length = 0;
   clickTab({ target: d.tablon });
-  assert.equal(messages.length, 1);
+  assert.equal(messages.length, 2);
   assert.equal(shouldOpenTablonQueue(d.tablon), false);
 });
 

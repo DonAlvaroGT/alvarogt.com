@@ -112,6 +112,7 @@ class CasaShellTests(unittest.TestCase):
         self.assertNotIn("frame.src = 'about:blank'", JS)
         self.assertNotIn('frame.src = "about:blank"', JS)
         self.assertIn("casa.lastTab", JS)
+        self.assertIn("casa.hoyPanel", JS)
         self.assertIn("lastTab()", JS)
         self.assertIn("#queue-list", JS)
         self.assertIn(".queue-item", JS)
