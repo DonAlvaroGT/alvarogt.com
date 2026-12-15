@@ -35,7 +35,9 @@
       font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     }
     body { min-height: 100%; min-height: 100dvh; }
-    #gate[hidden], #shell[hidden], #session-overlay[hidden] { display: none !important; }
+    #gate[hidden], #shell[hidden], #hoy[hidden], #scroller[hidden], #session-overlay[hidden] {
+      display: none !important;
+    }
     #gate {
       min-height: 100dvh;
       background: var(--bg);
@@ -81,6 +83,55 @@
       overflow: hidden;
       background: var(--paper);
     }
+    #hoy {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      gap: clamp(16px, 4vh, 36px);
+      width: 100%;
+      max-width: 56rem;
+      min-height: 0;
+      margin-inline: auto;
+      padding: clamp(20px, 5vh, 48px) max(16px, 4vw, env(safe-area-inset-right, 0px))
+        clamp(20px, 5vh, 48px) max(16px, 4vw, env(safe-area-inset-left, 0px));
+      overflow: auto;
+    }
+    #hoy h1 {
+      margin: 0;
+      font: 400 clamp(2.75rem, 8vw, 5rem)/1 Georgia, serif;
+    }
+    .hoy-cards {
+      display: grid;
+      flex: 1;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: repeat(2, minmax(min-content, 1fr));
+      gap: clamp(8px, 2vw, 18px);
+    }
+    .hoy-card {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 8px;
+      min-height: 104px;
+      padding: clamp(12px, 3vw, 32px);
+      border: 1px solid #cbc5b7;
+      border-radius: 16px;
+      background: #fffcf6;
+      color: #1a1c17;
+      font: inherit;
+      text-align: left;
+      overflow-wrap: anywhere;
+      cursor: pointer;
+    }
+    .hoy-card:first-child {
+      border-color: var(--card);
+      background: var(--card);
+      color: var(--paper);
+    }
+    .hoy-card:focus-visible { outline: 2px solid #805124; outline-offset: 3px; }
+    .hoy-card strong { font: 400 clamp(1.45rem, 5vw, 2.45rem)/1.1 Georgia, serif; }
+    .hoy-card span { font-size: clamp(.9rem, 2.5vw, 1.15rem); line-height: 1.35; }
     #scroller {
       position: relative;
       flex: 1;
@@ -208,6 +259,23 @@
     </div>
   </section>
   <div id="shell" hidden>
+    <section id="hoy" aria-labelledby="hoy-title" hidden>
+      <h1 id="hoy-title">Hoy</h1>
+      <div class="hoy-cards">
+        <button type="button" class="hoy-card" data-hoy-card="dia">
+          <strong>Día</strong><span>Cole, comida, extra</span>
+        </button>
+        <button type="button" class="hoy-card" data-hoy-card="tablon">
+          <strong>Tablón</strong><span id="hoy-cola">Nada pendiente</span>
+        </button>
+        <button type="button" class="hoy-card" data-hoy-card="viaje">
+          <strong>Viaje</strong><span id="hoy-viaje">Sin viaje cerca</span>
+        </button>
+        <button type="button" class="hoy-card" data-hoy-card="riego">
+          <strong>Riego</strong><span id="hoy-riego">Plantas al día</span>
+        </button>
+      </div>
+    </section>
     <div id="scroller"></div>
     <nav id="tabs" aria-label="Secciones de casa">
       <button type="button" data-view="go" aria-selected="true">Go<span class="tab-dot" hidden aria-hidden="true"></span></button>
@@ -235,6 +303,6 @@
     </svg>
     <span>primo listo</span>
   </button>
-  <script type="module" src="./app.js?v=20261215c"></script>
+  <script type="module" src="./app.js?v=20261215d"></script>
 </body>
 </html>

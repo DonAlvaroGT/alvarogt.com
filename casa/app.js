@@ -90,12 +90,33 @@ export function queueHasPending(doc) {
   }
 }
 
+export function isHoyVisible() {
+  return document.querySelector('#shell')?.hidden === false &&
+    document.querySelector('#hoy')?.hidden === false;
+}
+
+export function paintHoy() {
+  const queue = document.querySelector('#tabs button[data-view="tablon"]')?.classList.contains('has-queue');
+  const trip = document.querySelector('#tabs button[data-view="viajes"]')?.classList.contains('has-trip');
+  const watering = document.querySelector('#tabs button[data-view="plantas"]')?.classList.contains('has-plantas');
+  const regada = document.getElementById('plantas-regada');
+  for (const [id, label] of [
+    ['hoy-cola', queue ? 'Hay cola por validar' : 'Nada pendiente'],
+    ['hoy-viaje', trip ? 'Hoy o mañana hay viaje' : 'Sin viaje cerca'],
+    ['hoy-riego', watering ? regada?.textContent || 'Regada' : 'Plantas al día']
+  ]) {
+    const status = document.getElementById(id);
+    if (status && status.textContent !== label) status.textContent = label;
+  }
+}
+
 export function setTablonQueueDot(on) {
   const btn = document.querySelector('#tabs button[data-view="tablon"]');
   if (!btn) return false;
   btn.classList.toggle('has-queue', !!on);
   const dot = btn.querySelector('.tab-dot');
   if (dot && dot.hidden === !!on) dot.hidden = !on;
+  paintHoy();
   return !!on;
 }
 
@@ -131,6 +152,7 @@ export function setViajesTripDot(on) {
   btn.classList.toggle('has-trip', !!on);
   const dot = btn.querySelector('.tab-dot');
   if (dot && dot.hidden === !!on) dot.hidden = !on;
+  paintHoy();
   return !!on;
 }
 
@@ -196,6 +218,7 @@ export function setPlantasAlertaDot(on) {
     if (nombre) regada.setAttribute('aria-label', `Regada · ${nombre}`);
     else regada.removeAttribute('aria-label');
   }
+  paintHoy();
   return !!on;
 }
 
@@ -383,7 +406,7 @@ function bindFrame(frame) {
     if (frame.classList.contains('is-active')) {
       try {
         const path = frame.contentWindow?.location?.pathname;
-        if (path && path !== 'blank') markTab(tabFromPath(path));
+        if (path && path !== 'blank' && !isHoyVisible()) markTab(tabFromPath(path));
       } catch {}
       if (view === 'viajes') applyViajesHoy(frame);
     }
@@ -461,7 +484,7 @@ function scheduleWarmup() {
   else if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(warm, 180));
 }
 
-export function showView(name, { openQueue = false } = {}) {
+export function showView(name, { openQueue = false, showDay = false } = {}) {
   const view = TAB_NAMES.includes(name) ? name : 'go';
   const src = srcFor(view);
   const scroller = document.querySelector('#scroller');
@@ -470,6 +493,11 @@ export function showView(name, { openQueue = false } = {}) {
     markTab(view);
     return src;
   }
+  const hoy = document.querySelector('#hoy');
+  const showHoy = !!hoy && view === 'go' && !showDay;
+  if (hoy) hoy.hidden = !showHoy;
+  scroller.hidden = showHoy;
+  if (showHoy) paintHoy();
   const previous = scrollerFrames().find((frame) => frame.classList.contains('is-active'));
   const frame = ensureFrame(scroller, view, true);
   if (previous !== frame) {
@@ -478,7 +506,7 @@ export function showView(name, { openQueue = false } = {}) {
       paintFrame(previous, false);
     }
     paintFrame(frame, true);
-    if (previous && readyFrames.has(frame) && globalThis.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) {
+    if (!showHoy && previous && readyFrames.has(frame) && globalThis.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) {
       frame.tabAnimation = frame.animate?.(
         [{ opacity: 0.8, transform: 'translateY(4px)' }, { opacity: 1, transform: 'translateY(0)' }],
         { duration: 180, easing: 'ease-out' }
@@ -495,6 +523,21 @@ export function showView(name, { openQueue = false } = {}) {
   return src;
 }
 
+function openTab(name) {
+  const openQueue = name === 'tablon' &&
+    shouldOpenTablonQueue(document.querySelector('#tabs button[data-view="tablon"]'));
+  return showView(name, { openQueue });
+}
+
+export function onHoyCard(kind) {
+  switch (kind) {
+    case 'dia': return showView('go', { showDay: true });
+    case 'tablon': return openTab('tablon');
+    case 'viaje': return openTab('viajes');
+    case 'riego': return openTab('plantas');
+  }
+}
+
 export function showShell() {
   const gate = document.querySelector('#gate');
   const shell = document.querySelector('#shell');
@@ -502,7 +545,7 @@ export function showShell() {
   if (shell) shell.hidden = false;
   document.title = 'Casa · ' + houseName();
   hideExpiredOverlay();
-  showView(lastTab());
+  showView('go');
 }
 
 export function isFrameDead(frame) {
@@ -562,8 +605,12 @@ export function boot() {
   document.querySelector('#tabs')?.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-view]');
     if (!btn) return;
-    showView(btn.dataset.view, { openQueue: shouldOpenTablonQueue(btn) });
+    openTab(btn.dataset.view);
     if (btn.dataset.view === 'go') onGoTabTap();
+  });
+  document.querySelector('#hoy')?.addEventListener('click', (e) => {
+    const card = e.target.closest('button[data-hoy-card]');
+    if (card) onHoyCard(card.dataset.hoyCard);
   });
   document.getElementById('plantas-regada')?.addEventListener('click', () => {
     const scroller = document.querySelector('#scroller');
