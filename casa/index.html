@@ -144,6 +144,13 @@
       height: var(--tabs-hit);
     }
     #tabs button[hidden] { display: none !important; }
+    #tabs #plantas-regada {
+      flex: 0 0 auto;
+      margin-left: 2px;
+      padding-inline: 5px;
+      background: var(--paper);
+      color: var(--bg);
+    }
     #tabs button[aria-selected="true"] {
       background: var(--paper);
       color: var(--bg);
@@ -207,6 +214,7 @@
       <button type="button" data-view="tablon" aria-selected="false">Tablón<span class="tab-dot" hidden aria-hidden="true"></span></button>
       <button type="button" data-view="viajes" aria-selected="false">Viajes<span class="tab-dot" hidden aria-hidden="true"></span></button>
       <button type="button" data-view="plantas" aria-selected="false">Plantas<span class="tab-dot" hidden aria-hidden="true"></span></button>
+      <button type="button" id="plantas-regada" hidden>Regada</button>
     </nav>
   </div>
   <div id="session-overlay" hidden>
@@ -227,6 +235,6 @@
     </svg>
     <span>primo listo</span>
   </button>
-  <script type="module" src="./app.js?v=20261215a"></script>
+  <script type="module" src="./app.js?v=20261215c"></script>
 </body>
 </html>

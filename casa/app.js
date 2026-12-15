@@ -1,4 +1,4 @@
-import { camposPlanta, alertaRiego } from '../plantas/logic.mjs?v=20261120b';
+import { camposPlanta, alertaRiego, plantaPrimeraAlerta } from '../plantas/logic.mjs?v=20261215c';
 import { fetchTiempo } from '../go/tiempo.mjs?v=20261016f';
 
 export const VIEWS = { go: '/go/', tablon: '/tablon/', viajes: '/viajes/', plantas: '/plantas/' };
@@ -183,6 +183,19 @@ export function setPlantasAlertaDot(on) {
   btn.classList.toggle('has-plantas', !!on);
   const dot = btn.querySelector('.tab-dot');
   if (dot && dot.hidden === !!on) dot.hidden = !on;
+  const regada = document.getElementById('plantas-regada');
+  if (regada) {
+    const planta = on ? plantaPrimeraAlerta(
+      lastPlantasDocs.map((raw) => camposPlanta(raw || {}, (raw && raw.id) || '')),
+      new Date(),
+      plantasTiempo,
+    ) : null;
+    const nombre = planta && planta.nombre ? String(planta.nombre) : '';
+    regada.hidden = !on;
+    regada.textContent = nombre ? `Regada · ${nombre}` : 'Regada';
+    if (nombre) regada.setAttribute('aria-label', `Regada · ${nombre}`);
+    else regada.removeAttribute('aria-label');
+  }
   return !!on;
 }
 
@@ -281,6 +294,7 @@ export function showGate(statusText) {
 
 export function markTab(name) {
   document.querySelectorAll('#tabs button').forEach((btn) => {
+    if (!btn.dataset.view) return;
     const selected = String(btn.dataset.view === name);
     if (btn.getAttribute('aria-selected') !== selected) btn.setAttribute('aria-selected', selected);
   });
@@ -386,6 +400,16 @@ function bindFrame(frame) {
     }
     scheduleWarmup();
   });
+}
+
+function requestRegada(frame) {
+  if (!frame || !readyFrames.has(frame)) return false;
+  try {
+    frame.contentWindow?.postMessage({ casa: 'regar-alerta' }, location.origin);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function paintFrame(frame, on) {
@@ -541,6 +565,11 @@ export function boot() {
     showView(btn.dataset.view, { openQueue: shouldOpenTablonQueue(btn) });
     if (btn.dataset.view === 'go') onGoTabTap();
   });
+  document.getElementById('plantas-regada')?.addEventListener('click', () => {
+    const scroller = document.querySelector('#scroller');
+    if (!scroller) return;
+    requestRegada(ensureFrame(scroller, 'plantas', false));
+  });
   document.getElementById('mono-egg')?.addEventListener('pointerdown', dismissMonoEgg);
 
   window.addEventListener('pageshow', (ev) => {
@@ -579,7 +608,8 @@ async function setupGoogle(setStatus, markLogin, wasLogin, clearLogin) {
     window.__casaAuth = {
       email: () => String((service.currentUser && service.currentUser.email) || '').toLowerCase(),
       idToken: async () => (service.currentUser ? service.currentUser.getIdToken() : null),
-      ok: () => casaOk
+      ok: () => casaOk,
+      boardFirestore: () => casaOk ? { firestore: db, api: firestore } : null
     };
     const provider = new auth.GoogleAuthProvider();
 

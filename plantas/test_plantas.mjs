@@ -21,6 +21,7 @@ import {
   tareaPendiente,
   mostrarAbono,
   alertaRiego,
+  idPrimeraAlerta,
   textoProximo,
   abonoHtml,
 } from './logic.mjs';
@@ -83,6 +84,23 @@ test('orden rojo amarillo verde gris', () => {
     d('Amarilla', '2026-09-26T10:00:00+02:00'),
   ], now).map((p) => p.nombre);
   assert.deepEqual(sorted, ['Roja', 'Amarilla', 'Verde', 'Gris']);
+});
+
+test('Regada elige la alerta más antigua, con rojo antes de amarillo', () => {
+  const now = madrid('2026-10-16T12:00:00+02:00');
+  const plant = (id, ultimo_riego) => ({ id, ultimo_riego, riego_verano_dias: 10, riego_invierno_dias: 20 });
+  const yellow = plant('example-1', '2026-09-26');
+  const red = plant('example-2', '2026-09-24');
+  const olderRed = plant('example-3', '2026-09-20');
+  const archived = { ...plant('example-4', '2026-09-01'), archivada: true };
+  const green = plant('example-5', '2026-10-06');
+  const unknown = plant('example-6', null);
+
+  assert.equal(idPrimeraAlerta([archived, yellow, red], now), red.id);
+  assert.equal(idPrimeraAlerta([red, olderRed], now), olderRed.id);
+  assert.equal(idPrimeraAlerta([green, yellow], now), yellow.id);
+  assert.equal(idPrimeraAlerta([archived, green, unknown], now), null);
+  assert.equal(idPrimeraAlerta([green], now, { '2026-10-16': { max: 31 } }), green.id);
 });
 
 test('filtro zona y slug', () => {
