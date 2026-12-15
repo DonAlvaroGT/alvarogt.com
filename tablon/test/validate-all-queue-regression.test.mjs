@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { html } from './source.mjs';
+import { gate, html } from './source.mjs';
 import vm from 'node:vm';
 
 
-assert.match(html, /tablon-build: 20261214c-priv/, 'marcador de cache-bust del cambio');
+assert.match(gate, /tablon-build: 20261215a-priv/, 'marcador de cache-bust del cambio');
 assert.match(html, /id="validate-all-queue"/, 'el botón Validar todo está en el HTML');
 assert.match(html, />✅ Validar todo</, 'el texto del botón es Validar todo');
 assert.match(html, /data-action="validate-all-queue"/, 'un toque dispara validate-all-queue');

@@ -10,12 +10,13 @@ import {
   plantaValida,
   camposPlanta,
   alertaRiego,
+  idPrimeraAlerta,
   anioMadrid,
   tareasPendientes,
   parseTs,
   ymdMadrid,
   abonoHtml as abonoCuerpo,
-} from './logic.mjs?v=20261120c';
+} from './logic.mjs?v=20261215a';
 import { fetchTiempo } from '../go/tiempo.mjs?v=20261120c';
 import { sizeForFoto } from './foto-size.mjs?v=20261129a';
 
@@ -39,6 +40,9 @@ let db = null;
 let colRef = null;
 let unsub = null;
 let plantas = [];
+let plantasCargadas = false;
+let riegoPendiente = false;
+let regandoAlerta = false;
 let filtro = 'todas';
 let undos = new Map();
 let undosAbono = new Map();
@@ -284,7 +288,12 @@ function listenPlantas() {
   colRef = fsApi.collection(db, 'plantas_casa');
   unsub = fsApi.onSnapshot(colRef, (snap) => {
     plantas = snap.docs.map(fromSnap);
+    plantasCargadas = true;
     paint();
+    if (riegoPendiente) {
+      riegoPendiente = false;
+      void regarPrimeraAlerta();
+    }
   }, (err) => {
     console.error('plantas', err);
     const box = $('#list');
@@ -322,6 +331,20 @@ async function regar(id) {
   }, UNDO_MS);
   undos.set(id, { prev, t });
   paint();
+}
+
+async function regarPrimeraAlerta() {
+  if (!parentOk() || regandoAlerta) return;
+  const id = idPrimeraAlerta(plantas, undefined, tiempo);
+  if (id == null) return;
+  regandoAlerta = true;
+  try {
+    await regar(id);
+  } catch (error) {
+    console.error('regar alerta', error);
+  } finally {
+    regandoAlerta = false;
+  }
 }
 
 async function deshacer(id) {
@@ -466,6 +489,8 @@ function showApp(label) {
 function showGate(msg) {
   if (unsub) { unsub(); unsub = null; }
   plantas = [];
+  plantasCargadas = false;
+  riegoPendiente = false;
   fichaId = null;
   try { document.documentElement.setAttribute('data-plantas-alerta', '0'); } catch {}
   $('#app').hidden = true;
@@ -614,6 +639,14 @@ function wireUi() {
     runAct(btn.dataset.act, card.dataset.id, btn);
   });
   window.addEventListener('popstate', onPopFicha);
+  if (embedded) window.addEventListener('message', (event) => {
+    if (event.origin !== location.origin || event.source !== window.parent || event.data?.casa !== 'regar-alerta' || !parentOk()) return;
+    if (!plantasCargadas) {
+      riegoPendiente = true;
+      return;
+    }
+    void regarPrimeraAlerta();
+  });
   $('#btn-alta').addEventListener('click', () => {
     const box = $('#alta');
     box.hidden = !box.hidden;

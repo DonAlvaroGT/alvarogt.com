@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow">
 <title>Tablón</title>
 <link rel="icon" href="/favicon.ico" sizes="32x32" type="image/x-icon">
-<!-- tablon-build: 20261214c-priv -->
+<!-- tablon-build: 20261215a-priv -->
 <style>:root{color-scheme:light;--ink:#17324d;--muted:#64748b;--card:#fff;--line:#e5dfd1;--ok:#16834b;--ok-bg:#e9f8ef;--no:#c62828;--no-bg:#fff0f0;--shadow:0 12px 30px #17324d14}
 *{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#f7efe1,#e9f3f4);color:var(--ink);font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
 .shell{width:min(1160px,calc(100% - 28px));margin:auto}.top{padding:28px 0 24px;display:flex;justify-content:space-between;gap:18px;align-items:end}
@@ -39,25 +39,35 @@ function parentOk() { if (!embedded) return false; try { return !!window.parent.
 async function loadBoardModule(token) {
   const res = await fetch(BOARD_URL, { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
   if (!res.ok) throw new Error('board');
-  const url = URL.createObjectURL(new Blob([await res.text()], { type: 'text/javascript' }));
-  try { return await import(url); } finally { URL.revokeObjectURL(url); }
+  const source = await res.text();
+  if (boardMod && source === boardSource) return boardMod;
+  const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+  try {
+    const module = await import(url);
+    boardSource = source;
+    return module;
+  } finally { URL.revokeObjectURL(url); }
 }
-let authApi, authService, functionsApi, functionsClient, boardMod = null;
+let authApi, authService, functionsApi, functionsClient, boardMod = null, boardSource;
 const status = document.querySelector('#google-status'), signIn = document.querySelector('#google-sign-in'), childSignIn = document.querySelector('#child-sign-in'), childLogin = document.querySelector('#child-login'), childEmail = document.querySelector('#child-email'), childPassword = document.querySelector('#child-password'), signOut = document.querySelector('#google-sign-out');
 const hideEmbeddedChrome = () => { if (!embedded) return; signIn.hidden = true; signOut.hidden = true; childSignIn.hidden = true; childLogin.hidden = true; };
 const hideBoard = () => { boardMod?.unmount?.(); document.title = 'Tablón'; const h = document.querySelector('.top h1'); if (h) h.textContent = 'Tablón'; };
 window.tablonRemoteCall = async (name, item) => {
-  if (!authService?.currentUser || !functionsClient) throw new Error('Sesión no autenticada.');
-  await authApi.getIdToken(authService.currentUser, true);
+  if (!functionsClient) throw new Error('Sesión no autenticada.');
+  if (!authService.currentUser && parentOk()) await authService.authStateReady();
+  const user = authService.currentUser;
+  // Las funciones de Tablón requieren request.auth del SDK de Firebase.
+  if (!user) throw new Error('Sesión no autenticada.');
+  await authApi.getIdToken(user, true);
   const eventId = crypto.randomUUID();
   if (name === 'requestRedemption') return functionsApi.httpsCallable(functionsClient, name)({ rewardId: item.id, eventId });
   if (name === 'validateRedemption' || name === 'rejectRedemption') return functionsApi.httpsCallable(functionsClient, name)({ redemptionId: item.redemptionId, eventId });
   return functionsApi.httpsCallable(functionsClient, name)({ taskId: item.id, eventId, ...(window.tablonBoardDay === 'yesterday' ? { period: 'yesterday' } : {}) });
 };
-const remoteMode = () => !!authService?.currentUser && !!functionsClient;
+const remoteMode = () => !!functionsClient && (!!authService?.currentUser || parentOk());
 window.tablonRemoteMode = remoteMode;
 window.tablonCatalogCall = (collection, operation, id, payload) => {
-  if (!remoteMode()) throw new Error('Sesión adulta necesaria.');
+  if (!authService?.currentUser || !functionsClient) throw new Error('Sesión adulta necesaria.');
   return functionsApi.httpsCallable(functionsClient, 'manageCatalog')({ collection, operation, id, payload });
 };
 const setStatus = (text) => { status.textContent = text; };
@@ -113,33 +123,56 @@ async function setupGoogle() {
     functionsClient = functions.getFunctions(app, 'europe-west1');
     const service = authService, provider = new auth.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
-    window.tablonFirebase = { app, auth: service, firestore: firestore.getFirestore(app), functions: functionsClient, api: firestore };
-    const enterFromParent = () => { if (!parentOk()) return false; hideEmbeddedChrome(); setStatus(parentEmail()); return true; };
+    const iframeFirebase = { app, auth: service, firestore: firestore.getFirestore(app), functions: functionsClient, api: firestore };
+    window.tablonFirebase = iframeFirebase;
+    const enterFromParent = async () => {
+      hideEmbeddedChrome();
+      const email = parentEmail();
+      const getIdToken = () => window.parent.__casaAuth.idToken();
+      try {
+        const token = await getIdToken();
+        if (!token) throw new Error('Falta el token de Casa');
+        boardMod = await loadBoardModule(token);
+        if (!parentOk() || service.currentUser) return;
+        const casaFirestore = window.parent.__casaAuth.boardFirestore?.();
+        window.tablonFirebase = { ...iframeFirebase, ...casaFirestore };
+        const user = { email, getIdToken };
+        await boardMod.mount({ user, claims: {}, setStatus });
+        setSignedIn(user, 'adult');
+      } catch (error) {
+        console.error('tablon Casa', error);
+        hideBoard();
+        setStatus('Tablón no disponible');
+      }
+    };
     const applyUser = async user => {
       try {
         const tokenResult = await user.getIdTokenResult(true);
         const claims = tokenResult.claims;
         const isChild = claims.childRole === 'supervised';
         boardMod = await loadBoardModule(tokenResult.token);
+        if (service.currentUser !== user) return;
         await boardMod.mount({ user, claims, setStatus });
         setSignedIn(user, isChild ? 'child' : 'adult');
       } catch (error) {
         console.error('tablon auth', error);
-        auth.signOut(service);
+        if (service.currentUser !== user) return;
+        const casaSession = parentOk();
+        if (!embedded) void auth.signOut(service);
         window.tablonAdult = false;
         window.tablonChild = false;
         hideBoard();
-        setStatus('Cuenta no autorizada');
+        setStatus(casaSession ? 'Tablón no disponible' : 'Cuenta no autorizada');
         window.tablonRender?.();
       }
     };
-    auth.onAuthStateChanged(service, user => {
+    const showSession = async user => {
+      hideBoard();
+      window.tablonFirebase = iframeFirebase;
       if (!user) {
+        if (parentOk()) return enterFromParent();
         window.tablonAdult = false;
         window.tablonChild = false;
-        if (typeof window.tablonSetBoardDay === 'function') window.tablonSetBoardDay('today');
-        hideBoard();
-        if (enterFromParent()) { window.tablonRender?.(); return; }
         setStatus('Acceso · sin sesión');
         signIn.hidden = false;
         childSignIn.hidden = false;
@@ -147,10 +180,15 @@ async function setupGoogle() {
         window.tablonRender?.();
         return;
       }
-      void applyUser(user);
+      return applyUser(user);
+    };
+    await service.authStateReady();
+    let sessionUpdate = Promise.resolve();
+    auth.onAuthStateChanged(service, user => {
+      sessionUpdate = sessionUpdate.then(() => {
+        if (service.currentUser === user) return showSession(user);
+      });
     });
-    if (auth.authStateReady) await auth.authStateReady(service);
-    if (!service.currentUser) enterFromParent();
     signIn.addEventListener('click', async () => {
       if (embedded && parentOk()) return;
       try {
@@ -158,7 +196,7 @@ async function setupGoogle() {
         await auth.signInWithPopup(service, provider);
       } catch (e) {
         console.error('adult login', e);
-        if (enterFromParent()) return;
+        if (parentOk()) return;
         setStatus('Google · ' + (e.code || 'error'));
       }
     });

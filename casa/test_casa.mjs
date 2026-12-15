@@ -148,7 +148,8 @@ function mockDom(opts = {}) {
   const plantasDot = el({ hidden: true, className: 'tab-dot' });
   const plantas = el({ dataset: { view: 'plantas' }, attrs: { 'aria-selected': 'false', 'data-view': 'plantas' }, children: [plantasDot] });
   plantas.dataset.view = 'plantas';
-  const tabs = el({ children: [go, tablon, viajes, plantas] });
+  const regada = el({ hidden: true });
+  const tabs = el({ children: [go, tablon, viajes, plantas, regada] });
   const nodes = {
     '#gate': gate,
     '#shell': shell,
@@ -156,6 +157,7 @@ function mockDom(opts = {}) {
     '#session-overlay': overlay,
     '#mono-egg': egg,
     '#google-status': status,
+    '#plantas-regada': regada,
     '#tabs': tabs,
     '#tabs button[aria-selected="true"]': go,
     '#tabs button[data-view="go"]': go,
@@ -178,7 +180,7 @@ function mockDom(opts = {}) {
     },
     visibilityState: 'visible'
   };
-  return { gate, shell, scroller, overlay, egg, status, go, tablon, viajes, plantas };
+  return { gate, shell, scroller, overlay, egg, status, go, tablon, viajes, plantas, regada };
 }
 
 test('sin login no hay iframe ni barra', () => {
@@ -614,6 +616,34 @@ test('Viajes con punto abre Hoy; sin punto no fuerza Hoy', () => {
   assert.equal(other.getAttribute('data-viajes-vista'), null);
 });
 
+test('Regada envía el mensaje al iframe de Plantas sin cambiar de pestaña', (t) => {
+  const d = mockDom();
+  const origin = 'https://casa.example';
+  const previousWindow = globalThis.window;
+  const previousLocation = globalThis.location;
+  t.after(() => {
+    globalThis.window = previousWindow;
+    globalThis.location = previousLocation;
+  });
+  globalThis.window = { addEventListener() {} };
+  globalThis.location = { origin, hostname: 'casa.example' };
+  document.addEventListener = () => {};
+  boot();
+  openAndWarmShell();
+  setPlantasAlertaDot(true);
+
+  d.regada.emit('click');
+  const frame = d.scroller.querySelector('iframe[data-casa-view="plantas"]');
+  assert.equal(frameIsActive(frame), false);
+  const messages = [];
+  frame.contentWindow = { postMessage: (...args) => messages.push(args) };
+  frame.emit('load');
+
+  assert.deepEqual(messages, [[{ casa: 'regar-alerta' }, origin]]);
+  assert.equal(d.go.getAttribute('aria-selected'), 'true');
+  assert.equal(d.regada.getAttribute('aria-selected'), null);
+});
+
 test('punto de Plantas si hay tarjeta amarilla o roja; gris/verde no; Firestore si no hay iframe', () => {
   applyPlantasSnapshot([]);
   const now = new Date('2026-10-16T12:00:00+02:00');
@@ -632,11 +662,14 @@ test('punto de Plantas si hay tarjeta amarilla o roja; gris/verde no; Firestore 
   const d = mockDom();
   openAndWarmShell();
   assert.equal(d.plantas.querySelector('.tab-dot').hidden, true);
+  assert.equal(d.regada.hidden, true);
   applyPlantasSnapshot([{ ...base, ultimo_riego: '2026-09-26T10:00:00+02:00' }], now);
   assert.equal(d.plantas.classList.contains('has-plantas'), true);
   assert.equal(d.plantas.querySelector('.tab-dot').hidden, false);
+  assert.equal(d.regada.hidden, false);
   applyPlantasSnapshot([{ ...base, ultimo_riego: '2026-10-06T10:00:00+02:00' }], now);
   assert.equal(d.plantas.querySelector('.tab-dot').hidden, true);
+  assert.equal(d.regada.hidden, true);
 
   const amarilla = el({ className: 'card amarillo' });
   const listOn = el({ children: [amarilla] });
