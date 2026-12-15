@@ -8,10 +8,12 @@ const parsed = parseTiempo({
     temperature_2m_min: [17.7, 18.4],
     temperature_2m_max: [35.2, 26.4],
     precipitation_probability_max: [0, 5],
+    weathercode: [1, 3],
   },
 });
 assert.equal(parsed['2026-09-15'].min, 17.7);
-assert.equal(parsed['2026-09-16'].rain_probability, 5);
+assert.equal(parsed['2026-09-16'].weathercode, 3);
+assert.ok(TIEMPO_URL.includes('weathercode'));
 assert.equal(parsed['2026-09-15'].clothes, undefined);
 assert.equal(weatherCopy(parsed['2026-09-15']), '17.7–35.2 °C · lluvia 0%.');
 assert.ok(!weatherCopy(parsed['2026-09-15']).includes('ropa'));

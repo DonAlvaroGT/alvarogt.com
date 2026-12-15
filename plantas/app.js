@@ -17,7 +17,7 @@ import {
   ymdMadrid,
   abonoHtml as abonoCuerpo,
 } from './logic.mjs?v=20261215c';
-import { fetchTiempo } from '../go/tiempo.mjs?v=20261120c';
+import { fetchTiempo } from '../go/tiempo.mjs?v=20261215a';
 import { sizeForFoto } from './foto-size.mjs?v=20261129a';
 
 export const HOSTS = [

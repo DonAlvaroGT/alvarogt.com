@@ -2,6 +2,7 @@ import {
   isAdult, srcFor, tabFromPath, VIEWS,
   boot, showGate, showShell, showView, openTab, shouldOpenTablonQueue,
   isHoyVisible, paintHoy, onHoyCard, iconoCielo, fechaHoyEtiqueta, etiquetaHoyViaje,
+  tickFechaHoy, ensureTiempo,
   showExpiredOverlay, hideExpiredOverlay,
   isFrameDead, resumeActiveIfDead, reloadView,
   lastAdultHint, rememberAdult, HINT_KEY, googleParams, isStandaloneDisplay,
@@ -205,11 +206,19 @@ function frameIsActive(frame) {
   return frame.classList.contains('is-active');
 }
 
-function openAndWarmShell() {
+function openAndWarmShell({ go = false } = {}) {
   const previous = globalThis.requestIdleCallback;
   globalThis.requestIdleCallback = (task) => task();
   try {
-    showShell();
+    if (go) {
+      const gate = document.querySelector('#gate');
+      const shell = document.querySelector('#shell');
+      if (gate) gate.hidden = true;
+      if (shell) shell.hidden = false;
+      showView('go', { showDay: true });
+    } else {
+      showShell();
+    }
     for (const frame of document.querySelectorAll('#scroller iframe')) frame.emit('load');
   } finally {
     globalThis.requestIdleCallback = previous;
@@ -228,6 +237,7 @@ test('Casa restaura la última pestaña; Hoy y Go se alternan', () => {
   const d2 = mockDom();
   showShell();
   assert.equal(isHoyVisible(), true);
+  assert.equal(d2.scroller.querySelector('iframe[data-casa-view="go"]'), null);
   assert.equal(d2.go.getAttribute('aria-selected'), 'true');
 
   onHoyCard('dia');
@@ -240,22 +250,11 @@ test('Casa restaura la última pestaña; Hoy y Go se alternan', () => {
   openTab('go');
   assert.equal(isHoyVisible(), true);
   assert.equal(lastHoy(), true);
-
-  openTab('viajes');
-  assert.equal(isHoyVisible(), false);
-  openTab('viajes');
-  assert.equal(isHoyVisible(), true);
-  openTab('tablon');
-  assert.equal(isHoyVisible(), false);
-  openTab('tablon');
-  assert.equal(isHoyVisible(), true);
-  openTab('plantas');
-  assert.equal(isHoyVisible(), false);
-  openTab('plantas');
-  assert.equal(isHoyVisible(), true);
 });
 
 test('Hoy muestra fecha e icono de cielo', () => {
+  assert.equal(iconoCielo({ weathercode: 3, rain_probability: 10, max: 12 }), '☁️');
+  assert.equal(iconoCielo({ weathercode: 2, rain_probability: 10, max: 12 }), '⛅');
   assert.equal(iconoCielo({ rain_probability: 45, max: 12 }), '🌧️');
   assert.equal(iconoCielo({ rain_probability: 10, max: 22 }), '☀️');
   assert.equal(iconoCielo(null), '');
@@ -266,6 +265,9 @@ test('Hoy muestra fecha e icono de cielo', () => {
   assert.match(fechaHoyEtiqueta(), /\d/);
   assert.match(document.getElementById('hoy-fecha').textContent, /\d/);
   assert.equal(document.getElementById('hoy-cielo').textContent, '🌧️');
+  const nextDay = new Date('2026-12-16T10:00:00+01:00');
+  assert.equal(tickFechaHoy(nextDay), true);
+  assert.match(document.getElementById('hoy-fecha').textContent, /16/);
 });
 
 test('Hoy refleja los avisos y abre Viajes y Plantas', () => {
@@ -306,7 +308,7 @@ test('Hoy refleja los avisos y abre Viajes y Plantas', () => {
 test('showView activa al toque y conserva los iframes al volver', () => {
   const d = mockDom();
   showGate();
-  openAndWarmShell();
+  openAndWarmShell({ go: true });
   assert.equal(d.gate.hidden, true);
   assert.equal(d.shell.hidden, false);
   assert.equal(d.scroller.children.length, 2);
@@ -331,7 +333,7 @@ test('showView activa al toque y conserva los iframes al volver', () => {
   assert.equal(d.go.getAttribute('aria-selected'), 'false');
 
   goFrame.src = '/go/?kept=1';
-  showView('go');
+  showView('go', { showDay: true });
   assert.equal(d.scroller.children.length, 2);
   assert.equal(goFrame.src, '/go/?kept=1');
   assert.equal(frameIsActive(goFrame), true);
@@ -361,7 +363,9 @@ test('la precarga espera al iframe visible y el reposo sin robar la pestaña', (
   globalThis.requestIdleCallback = (task) => idle.push(task);
   t.after(() => { globalThis.requestIdleCallback = previous; });
 
-  showShell();
+  d.gate.hidden = true;
+  d.shell.hidden = false;
+  showView('go', { showDay: true });
   assert.equal(d.scroller.children.length, 1);
   assert.equal(idle.length, 0);
   const [go] = d.scroller.children;
@@ -392,7 +396,7 @@ test('el punto del Tablón agrupa cambios de la cola montada tras el load', (t) 
     globalThis.requestAnimationFrame = originalRAF;
     globalThis.MutationObserver = originalObserver;
   });
-  openAndWarmShell();
+  openAndWarmShell({ go: true });
   globalThis.requestAnimationFrame = (fn) => renders.push(fn);
   let onMutation;
   const observed = new Set();
@@ -431,7 +435,7 @@ test('movimiento reducido y navegadores sin animaciones cambian de vista al inst
     assert.equal(query, '(prefers-reduced-motion: no-preference)');
     return { matches: !reduce };
   };
-  openAndWarmShell();
+  openAndWarmShell({ go: true });
   const [go, tablon] = d.scroller.children;
   let animations = 0;
   let cancellations = 0;
@@ -446,13 +450,13 @@ test('movimiento reducido y navegadores sin animaciones cambian de vista al inst
   assert.equal(frameIsActive(tablon), true);
   assert.equal(animations, 0);
   reduce = false;
-  showView('go');
+  showView('go', { showDay: true });
   assert.equal(frameIsActive(go), true);
   showView('tablon');
   assert.equal(animations, 1);
   showView('tablon');
   assert.equal(animations, 1);
-  showView('go');
+  showView('go', { showDay: true });
   assert.equal(cancellations, 1);
   assert.equal(frameIsActive(go), true);
 });
@@ -467,7 +471,7 @@ test('Casa mantiene el manifiesto sin registrar un service worker', () => {
 
 test('sesión caducada: overlay, sin vaciar iframes ni el gate', () => {
   const d = mockDom();
-  openAndWarmShell();
+  openAndWarmShell({ go: true });
   showView('tablon');
   const goSrc = d.scroller.children[0].src;
   const tablonSrc = d.scroller.children[1].src;
@@ -490,7 +494,7 @@ test('sesión caducada: overlay, sin vaciar iframes ni el gate', () => {
 
 test('resume recarga solo la pestaña visible si está muerta', () => {
   const d = mockDom();
-  openAndWarmShell();
+  openAndWarmShell({ go: true });
   showView('tablon');
   const goFrame = d.scroller.children[0];
   const tablonFrame = d.scroller.children[1];
@@ -511,7 +515,7 @@ test('resume recarga solo la pestaña visible si está muerta', () => {
 
 test('resume no recarga si la visible sigue viva', () => {
   const d = mockDom();
-  openAndWarmShell();
+  openAndWarmShell({ go: true });
   const goFrame = d.scroller.children[0];
   const doc = { body: { childElementCount: 4 }, documentElement: {} };
   goFrame.contentDocument = doc;
@@ -527,7 +531,7 @@ test('guarda la pestaña elegida y usa Go si el valor no es válido', () => {
   assert.deepEqual(TAB_NAMES, ['go', 'tablon', 'viajes', 'plantas']);
   const d = mockDom();
   assert.equal(lastTab(), 'go');
-  openAndWarmShell();
+  openAndWarmShell({ go: true });
   assert.equal(d.scroller.children[0].getAttribute('data-casa-view'), 'go');
   showView('viajes');
   assert.equal(localStorage.getItem(TAB_KEY), 'viajes');
@@ -573,7 +577,7 @@ test('punto de Tablón solo si #queue-list ya tiene cola', () => {
   const deadFrame = el({ attrs: { 'data-casa-view': 'tablon' }, contentWindow: null, contentDocument: null });
   assert.equal(readTablonQueueFromFrame(deadFrame), null);
   const d = mockDom();
-  openAndWarmShell();
+  openAndWarmShell({ go: true });
   assert.equal(d.scroller.children.some((f) => f.getAttribute('data-casa-view') === 'tablon'), true);
   assert.equal(refreshTablonQueueDot(), false);
   assert.equal(d.tablon.querySelector('.tab-dot').hidden, true);
@@ -602,7 +606,7 @@ test('la tarjeta y la pestaña Tablón abren el mismo iframe y su cola si hay pe
     if (type === 'click') clickTab = listener;
   };
   boot();
-  openAndWarmShell();
+  openAndWarmShell({ go: true });
 
   d.hoy.emit('click', { target: el({ dataset: { hoyCard: 'dia' } }) });
   assert.equal(isHoyVisible(), false);
@@ -643,22 +647,19 @@ test('la tarjeta y la pestaña Tablón abren el mismo iframe y su cola si hay pe
   assert.deepEqual(messages, [{ data: { casa: 'open-queue' }, targetOrigin: origin }]);
 
   clickTab({ target: d.tablon });
-  assert.equal(isHoyVisible(), true);
-  assert.equal(messages.length, 1);
+  assert.equal(messages.length, 2);
   showView('tablon');
-  assert.equal(isHoyVisible(), false);
-  assert.equal(messages.length, 1);
+  assert.equal(messages.length, 2);
   queue.children.length = 0;
   refreshTablonQueueDot();
   clickTab({ target: d.tablon });
-  assert.equal(isHoyVisible(), true);
-  assert.equal(messages.length, 1);
+  assert.equal(messages.length, 2);
   assert.equal(shouldOpenTablonQueue(d.tablon), false);
 });
 
 test('punto de Viajes si Go marca viaje hoy o mañana (Gugus Madrid)', () => {
   const d = mockDom();
-  openAndWarmShell();
+  openAndWarmShell({ go: true });
   assert.equal(d.viajes.querySelector('.tab-dot').hidden, true);
   const goFrame = d.scroller.children[0];
   const htmlOff = {
@@ -691,7 +692,7 @@ test('punto de Viajes si Go marca viaje hoy o mañana (Gugus Madrid)', () => {
 
 test('Viajes con punto abre Hoy; sin punto no fuerza Hoy', () => {
   const d = mockDom();
-  openAndWarmShell();
+  openAndWarmShell({ go: true });
   const goFrame = d.scroller.children[0];
   const htmlOn = {
     getAttribute(name) { return name === 'data-trip-soon' ? '1' : null; }
@@ -728,7 +729,7 @@ test('Regada envía el mensaje al iframe de Plantas sin cambiar de pestaña', (t
   globalThis.location = { origin, hostname: 'casa.example' };
   document.addEventListener = () => {};
   boot();
-  openAndWarmShell();
+  openAndWarmShell({ go: true });
   applyPlantasSnapshot([{ id: 'p1', nombre: 'Ejemplo', riego_verano_dias: 10, riego_invierno_dias: 20, ultimo_riego: '2026-09-26T10:00:00+02:00' }], new Date('2026-10-16T12:00:00+02:00'));
   assert.match(d.regada.textContent, /Ejemplo/);
 
@@ -763,7 +764,7 @@ test('punto de Plantas si hay tarjeta amarilla o roja; gris/verde no; Firestore 
   assert.equal(base.riego_invierno_dias, 20);
 
   const d = mockDom();
-  openAndWarmShell();
+  openAndWarmShell({ go: true });
   assert.equal(d.plantas.querySelector('.tab-dot').hidden, true);
   assert.equal(d.regada.hidden, true);
   applyPlantasSnapshot([{ ...base, ultimo_riego: '2026-09-26T10:00:00+02:00' }], now);
@@ -820,7 +821,7 @@ test('punto de Plantas si hay tarjeta amarilla o roja; gris/verde no; Firestore 
 
 test('Go no pone punto por interés 5', () => {
   const d = mockDom();
-  openAndWarmShell();
+  openAndWarmShell({ go: true });
   assert.equal(d.go.querySelector('.tab-dot').hidden, true);
   assert.equal(d.go.classList.contains('has-hot'), false);
   const goFrame = d.scroller.children[0];
@@ -854,7 +855,7 @@ test('toque en Go enseña el mono; un toque lo quita; se va solo a 1,5 s; sin so
   };
   try {
     const d = mockDom();
-    openAndWarmShell();
+    openAndWarmShell({ go: true });
     assert.equal(d.egg.hidden, true);
     onGoTabTap();
     assert.equal(d.egg.hidden, false);
@@ -898,7 +899,7 @@ test('login_hint del último adulto, sin select_account', () => {
 
 test('Deporte y Mapa no abren iframe ni se restauran', () => {
   const d = mockDom();
-  openAndWarmShell();
+  openAndWarmShell({ go: true });
   showView('deporte');
   assert.equal(d.scroller.children.some((f) => f.getAttribute('data-casa-view') === 'deporte'), false);
   assert.equal(d.go.getAttribute('aria-selected'), 'true');
