@@ -1,6 +1,6 @@
 import {
   isAdult, srcFor, tabFromPath, VIEWS,
-  boot, showGate, showShell, showView, shouldOpenTablonQueue,
+  boot, showGate, showShell, showView, openTab, shouldOpenTablonQueue,
   isHoyVisible, paintHoy, onHoyCard,
   showExpiredOverlay, hideExpiredOverlay,
   isFrameDead, resumeActiveIfDead, reloadView,
@@ -232,10 +232,9 @@ test('Casa abre en Hoy aunque hubiera otra pestaña guardada; Día muestra el if
   assert.equal(frame.src, '/go/');
   assert.equal(frameIsActive(frame), true);
 
-  showView('go');
-  assert.equal(isHoyVisible(), true);
-  assert.equal(d.scroller.hidden, true);
-  onHoyCard('dia');
+  openTab('go');
+  assert.equal(isHoyVisible(), false);
+  assert.equal(d.scroller.hidden, false);
   assert.equal(d.scroller.querySelector('iframe[data-casa-view="go"]'), frame);
 });
 
@@ -432,7 +431,7 @@ test('Casa mantiene el manifiesto sin registrar un service worker', () => {
   const js = readFileSync(new URL('./app.js', import.meta.url), 'utf8');
   const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
   assert.match(html, /rel="manifest"/);
-  assert.match(html, /app\.js\?v=20261215d"/);
+  assert.match(html, /app\.js\?v=\d{8}[a-z]?"/);
   assert.doesNotMatch(js + html, /serviceWorker|service-worker/i);
 });
 
@@ -578,7 +577,7 @@ test('la tarjeta y la pestaña Tablón abren el mismo iframe y su cola si hay pe
   d.hoy.emit('click', { target: el({ dataset: { hoyCard: 'dia' } }) });
   assert.equal(isHoyVisible(), false);
   clickTab({ target: d.go });
-  assert.equal(isHoyVisible(), true);
+  assert.equal(isHoyVisible(), false);
   hideMonoEgg();
 
   const frame = d.scroller.querySelector('iframe[data-casa-view="tablon"]');

@@ -523,10 +523,10 @@ export function showView(name, { openQueue = false, showDay = false } = {}) {
   return src;
 }
 
-function openTab(name) {
+export function openTab(name) {
   const openQueue = name === 'tablon' &&
     shouldOpenTablonQueue(document.querySelector('#tabs button[data-view="tablon"]'));
-  return showView(name, { openQueue });
+  return showView(name, { openQueue, showDay: name === 'go' });
 }
 
 export function onHoyCard(kind) {
