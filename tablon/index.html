@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow">
 <title>Tablón</title>
 <link rel="icon" href="/favicon.ico" sizes="32x32" type="image/x-icon">
-<!-- tablon-build: 20260928f-priv -->
+<!-- tablon-build: 20261214c-priv -->
 <style>:root{color-scheme:light;--ink:#17324d;--muted:#64748b;--card:#fff;--line:#e5dfd1;--ok:#16834b;--ok-bg:#e9f8ef;--no:#c62828;--no-bg:#fff0f0;--shadow:0 12px 30px #17324d14}
 *{box-sizing:border-box}body{margin:0;background:linear-gradient(145deg,#f7efe1,#e9f3f4);color:var(--ink);font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
 .shell{width:min(1160px,calc(100% - 28px));margin:auto}.top{padding:28px 0 24px;display:flex;justify-content:space-between;gap:18px;align-items:end}
@@ -16,8 +16,10 @@
 .child-login[hidden]{display:none}.child-login label{display:grid;gap:4px;font-size:.72rem;color:var(--muted)}
 .child-login input{width:180px;padding:8px;border:1px solid var(--line);border-radius:8px}
 .approve{background:var(--ok-bg);border:1px solid #8bd2a8;color:var(--ok);border-radius:999px;padding:9px 13px;font:inherit;cursor:pointer}
-.toast{position:fixed;bottom:20px;left:50%;transform:translate(-50%,20px);opacity:0;background:var(--ink);color:#fff;padding:12px 16px;border-radius:999px;transition:.2s}
+.toast{position:fixed;bottom:20px;left:50%;transform:translate(-50%,20px);opacity:0;background:var(--ink);color:#fff;padding:12px 16px;border-radius:999px}
+#toast{transition:transform 180ms ease-out,opacity 180ms ease-out}
 .toast.show{opacity:1;transform:translate(-50%,0)}
+@media(prefers-reduced-motion:reduce){#toast{transition:none}}
 html.embedded #google-sign-out,html.embedded #google-sign-in,html.embedded #child-sign-in,html.embedded #child-login{display:none!important}
 #board-root[hidden]{display:none!important}
 @media(max-width:560px){.top{flex-direction:column;align-items:start}.access-row .demo{margin-top:0}}</style>

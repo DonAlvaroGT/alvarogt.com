@@ -190,8 +190,8 @@ async function startApp() {
   $('#gate').hidden = true;
   $('#app').hidden = false;
   renderYears();
+  map?.invalidateSize({ pan: false });
   paint();
-  setTimeout(() => { if (map) map.invalidateSize(); }, 80);
 }
 
 function showGate(msg) {
@@ -308,7 +308,7 @@ async function boot() {
 function wireUi() {
   $('#filtro-estado')?.addEventListener('click', (ev) => {
     const btn = ev.target.closest('[data-filtro]');
-    if (!btn) return;
+    if (!btn || btn.dataset.filtro === filtro) return;
     filtro = btn.dataset.filtro;
     document.querySelectorAll('#filtro-estado [data-filtro]').forEach((b) => {
       b.setAttribute('aria-selected', b === btn ? 'true' : 'false');
@@ -317,7 +317,7 @@ function wireUi() {
   });
   $('#filtro-anio')?.addEventListener('click', (ev) => {
     const btn = ev.target.closest('[data-anio]');
-    if (!btn) return;
+    if (!btn || btn.dataset.anio === anio) return;
     anio = btn.dataset.anio;
     document.querySelectorAll('#filtro-anio [data-anio]').forEach((b) => {
       b.setAttribute('aria-selected', b === btn ? 'true' : 'false');

@@ -86,30 +86,27 @@
       flex: 1;
       min-height: 0;
       overflow: hidden;
+      contain: layout paint;
       background: var(--paper);
     }
     #scroller iframe {
-      display: none;
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
       border: 0;
       background: var(--paper);
-    }
-    #scroller iframe.is-active {
-      display: block;
-    }
-    #scroller iframe[data-casa-view="go"] {
-      display: block;
       visibility: hidden;
       pointer-events: none;
-      z-index: 0;
+      content-visibility: hidden;
     }
-    #scroller iframe[data-casa-view="go"].is-active {
+    #scroller iframe.is-active {
       visibility: visible;
       pointer-events: auto;
-      z-index: 1;
+      content-visibility: visible;
+    }
+    #scroller iframe.is-warm {
+      content-visibility: visible;
     }
     #tabs {
       flex: 0 0 auto;
@@ -152,15 +149,16 @@
       color: var(--bg);
     }
     .tab-dot {
-      display: inline-block;
+      position: absolute;
+      top: 8px;
+      right: 10px;
       width: 7px;
       height: 7px;
-      margin-left: 5px;
+      margin: 0;
       border-radius: 50%;
       background: var(--accent);
-      vertical-align: 1px;
     }
-    .tab-dot[hidden] { display: none !important; }
+    .tab-dot[hidden] { visibility: hidden; }
     #session-overlay {
       position: fixed;
       inset: 0;
@@ -229,6 +227,6 @@
     </svg>
     <span>primo listo</span>
   </button>
-  <script type="module" src="./app.js?v=20261214a"></script>
+  <script type="module" src="./app.js?v=20261215a"></script>
 </body>
 </html>

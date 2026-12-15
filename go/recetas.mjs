@@ -31,7 +31,7 @@ export function enlacesDelDia(plans, recipes, date) {
   return links;
 }
 
-export function recetario({token, project, bucket, today, resize}) {
+export function recetario({token, project, bucket, today}) {
   const panel = document.querySelector('#recetario');
   const button = document.querySelector('#go-recetas');
   const days = document.querySelector('#days');
@@ -87,7 +87,6 @@ export function recetario({token, project, bucket, today, resize}) {
             if (epoch !== generation) return;
             plans.delete(key);
             renderDays();
-            resize();
           } catch {
             remove.disabled = false;
             remove.textContent = 'Reintentar quitar';
@@ -113,7 +112,6 @@ export function recetario({token, project, bucket, today, resize}) {
     if (notice) notice.replaceChildren(...(planState === 'error' ? [planWarning()] : []));
     const add = panel.querySelector('[data-add-plan]');
     if (add) add.disabled = planState !== 'ready';
-    resize();
   }
 
   async function loadPlans(epoch) {
@@ -207,7 +205,6 @@ export function recetario({token, project, bucket, today, resize}) {
       photoUrl = URL.createObjectURL(blob);
       image.src = photoUrl;
       image.hidden = false;
-      image.onload = resize;
     } catch { /* La receta se puede cocinar sin foto. */ }
   }
 
@@ -237,7 +234,6 @@ export function recetario({token, project, bucket, today, resize}) {
         results.replaceChildren();
         for (const [id] of buscarRecetas(recipes,input.value)) results.append(link(id));
         if (!results.childElementCount) results.append(el('p','Sin resultados'));
-        resize();
       };
       input.oninput = search;
       panel.append(el('h2','Recetas'), input, results);
@@ -261,11 +257,12 @@ export function recetario({token, project, bucket, today, resize}) {
           const image = document.createElement('img');
           image.hidden = true;
           image.alt = '';
+          image.decoding = 'async';
           image.style.maxWidth = '100%';
           panel.querySelector('h2').after(image);
           void showPhoto(id,image);
         }
-        if (recipe.archived) { panel.append(el('p','Receta archivada')); resize(); return; }
+        if (recipe.archived) { panel.append(el('p','Receta archivada')); return; }
         panel.append(action('Editar receta', () => { location.hash = recipeHash(id) + '/editar'; }));
         const archive = action('Archivar receta', async () => {
           if (!window.confirm('¿Archivar esta receta? Seguirá disponible en las fechas ya planificadas.')) return;
@@ -303,12 +300,11 @@ export function recetario({token, project, bucket, today, resize}) {
             renderDays();
             status.textContent = 'Añadida al ' + selected + '.';
           } catch { status.textContent = 'No se pudo guardar la receta.'; }
-          finally { add.disabled = false; resize(); }
+          finally { add.disabled = false; }
         };
         panel.append(label, slotLabel, add, status);
       } else panel.append(el('p','Receta no disponible.'));
     }
-    resize();
   }
 
   button.onclick = () => {location.hash = 'recetas';};
