@@ -1,7 +1,7 @@
 import {
   isAdult, srcFor, tabFromPath, VIEWS,
   boot, showGate, showShell, showView, openTab, shouldOpenTablonQueue,
-  isHoyVisible, paintHoy, onHoyCard, iconoCielo, fechaHoyEtiqueta, etiquetaHoyViaje,
+  isHoyVisible, paintHoy, onHoyCard, iconoCielo, fechaHoyEtiqueta, etiquetaHoyViaje, textoCielo,
   tickFechaHoy, ensureTiempo,
   showExpiredOverlay, hideExpiredOverlay,
   isFrameDead, resumeActiveIfDead, reloadView,
@@ -268,6 +268,44 @@ test('Hoy muestra fecha e icono de cielo', () => {
   const nextDay = new Date('2026-12-16T10:00:00+01:00');
   assert.equal(tickFechaHoy(nextDay), true);
   assert.match(document.getElementById('hoy-fecha').textContent, /16/);
+  assert.equal(textoCielo('☁️'), 'Nubes');
+});
+
+test('Hoy lee el viaje del Go precargado, sin activarlo', (t) => {
+  const d = mockDom();
+  const idle = [];
+  const previous = globalThis.requestIdleCallback;
+  globalThis.requestIdleCallback = (task) => idle.push(task);
+  t.after(() => { globalThis.requestIdleCallback = previous; });
+  showShell();
+  assert.equal(isHoyVisible(), true);
+  assert.equal(d.scroller.querySelector('iframe[data-casa-view="go"]'), null);
+  assert.equal(idle.length, 1);
+  idle.shift()();
+  const tablon = d.scroller.querySelector('iframe[data-casa-view="tablon"]');
+  assert.equal(frameIsActive(tablon), false);
+  tablon.emit('load');
+  assert.equal(idle.length, 1);
+  idle.shift()();
+  const go = d.scroller.querySelector('iframe[data-casa-view="go"]');
+  assert.equal(frameIsActive(go), false);
+  go.contentDocument = {
+    body: {},
+    documentElement: {
+      getAttribute(name) {
+        if (name === 'data-trip-soon') return '1';
+        if (name === 'data-trip-title') return 'Gugus Madrid 1 día';
+        return null;
+      }
+    }
+  };
+  go.contentWindow = { location: { href: 'https://alvarogt.com/go/' } };
+  go.emit('load');
+  assert.equal(refreshViajesTripDot(), true);
+  assert.equal(document.getElementById('hoy-viaje').textContent, 'Gugus Madrid 1 día');
+  assert.equal(d.viajes.classList.contains('has-trip'), true);
+  assert.equal(frameIsActive(go), false);
+  assert.equal(isHoyVisible(), true);
 });
 
 test('Hoy refleja los avisos y abre Viajes y Plantas', () => {
@@ -279,7 +317,7 @@ test('Hoy refleja los avisos y abre Viajes y Plantas', () => {
   assert.equal(status('riego'), 'Plantas al día');
 
   setTablonQueueDot(true);
-  setViajesTripDot(true);
+  setViajesTripDot(true, '');
   applyPlantasSnapshot([{
     id: 'p1', nombre: 'Ejemplo', riego_verano_dias: 10, riego_invierno_dias: 20,
     ultimo_riego: '2020-01-01T10:00:00+01:00'

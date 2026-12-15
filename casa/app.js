@@ -133,6 +133,18 @@ export function etiquetaHoyViaje(trip, title) {
   return t || 'Hoy o mañana hay viaje';
 }
 
+export function textoCielo(icon) {
+  return ({
+    '☀️': 'Sol',
+    '⛅': 'Nubes y sol',
+    '☁️': 'Nubes',
+    '🌫️': 'Niebla',
+    '🌧️': 'Lluvia',
+    '❄️': 'Nieve',
+    '⛈️': 'Tormenta',
+  })[icon] || '';
+}
+
 export function fechaHoyEtiqueta(now = new Date()) {
   const txt = new Intl.DateTimeFormat('es-ES', {
     weekday: 'long',
@@ -159,6 +171,9 @@ export function paintHoy(now = new Date()) {
     const day = plantasTiempo && plantasTiempo[ymdMadrid(now)];
     const icon = iconoCielo(day);
     if (cielo.textContent !== icon) cielo.textContent = icon;
+    const label = textoCielo(icon);
+    if (label) cielo.setAttribute('aria-label', label);
+    else cielo.removeAttribute('aria-label');
   }
   for (const [id, label] of [
     ['hoy-cola', queue ? 'Hay cola por validar' : 'Nada pendiente'],
@@ -347,10 +362,16 @@ export function ensureTiempo() {
   if (tiempoPedido) return;
   tiempoPedido = true;
   void fetchTiempo().then((t) => {
-    if (t) plantasTiempo = t;
+    if (!t) {
+      tiempoPedido = false;
+      return;
+    }
+    plantasTiempo = t;
     lastPlantasAlerta = plantasNeedDot(lastPlantasDocs);
     refreshPlantasAlertaDot();
     paintHoy();
+  }).catch(() => {
+    tiempoPedido = false;
   });
 }
 
@@ -562,13 +583,14 @@ function scheduleWarmup() {
   const scroller = document.querySelector('#scroller');
   if (!scroller || !shell || shell.hidden || document.visibilityState === 'hidden' || pendingWarmups.has(scroller)) return;
   if (isHoyVisible()) {
-    if (scroller.querySelector('iframe[data-casa-view="tablon"]')) return;
+    const next = ['tablon', 'go'].find((view) => !scroller.querySelector(`iframe[data-casa-view="${view}"]`));
+    if (!next) return;
     pendingWarmups.add(scroller);
     const warm = () => {
       pendingWarmups.delete(scroller);
       const overlay = document.querySelector('#session-overlay');
       if (shell.hidden || overlay?.hidden === false || document.visibilityState === 'hidden' || !isHoyVisible()) return;
-      ensureFrame(scroller, 'tablon', false);
+      ensureFrame(scroller, next, false);
     };
     if (typeof requestIdleCallback === 'function') requestIdleCallback(warm, { timeout: 1500 });
     else if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(warm, 180));
