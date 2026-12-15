@@ -630,14 +630,18 @@ test('Regada envía el mensaje al iframe de Plantas sin cambiar de pestaña', (t
   document.addEventListener = () => {};
   boot();
   openAndWarmShell();
-  setPlantasAlertaDot(true);
+  applyPlantasSnapshot([{ id: 'p1', nombre: 'Ejemplo', riego_verano_dias: 10, riego_invierno_dias: 20, ultimo_riego: '2026-09-26T10:00:00+02:00' }], new Date('2026-10-16T12:00:00+02:00'));
+  assert.match(d.regada.textContent, /Ejemplo/);
 
   d.regada.emit('click');
   const frame = d.scroller.querySelector('iframe[data-casa-view="plantas"]');
   assert.equal(frameIsActive(frame), false);
   const messages = [];
   frame.contentWindow = { postMessage: (...args) => messages.push(args) };
+  d.regada.emit('click');
+  assert.deepEqual(messages, []);
   frame.emit('load');
+  d.regada.emit('click');
 
   assert.deepEqual(messages, [[{ casa: 'regar-alerta' }, origin]]);
   assert.equal(d.go.getAttribute('aria-selected'), 'true');

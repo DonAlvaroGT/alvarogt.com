@@ -1,4 +1,4 @@
-import { camposPlanta, alertaRiego } from '../plantas/logic.mjs?v=20261215a';
+import { camposPlanta, alertaRiego, plantaPrimeraAlerta } from '../plantas/logic.mjs?v=20261215c';
 import { fetchTiempo } from '../go/tiempo.mjs?v=20261016f';
 
 export const VIEWS = { go: '/go/', tablon: '/tablon/', viajes: '/viajes/', plantas: '/plantas/' };
@@ -16,7 +16,6 @@ export const TAB_NAMES = ['go', 'tablon', 'viajes', 'plantas'];
 export const OPEN_TABS = ['go', 'tablon', 'viajes', 'plantas'];
 const readyFrames = new WeakSet();
 const pendingWarmups = new WeakSet();
-const pendingRegadaFrames = new WeakSet();
 const TITLES = { go: 'Go', tablon: 'Tablón', viajes: 'Viajes', plantas: 'Plantas' };
 
 export function isAdult(email) {
@@ -185,7 +184,18 @@ export function setPlantasAlertaDot(on) {
   const dot = btn.querySelector('.tab-dot');
   if (dot && dot.hidden === !!on) dot.hidden = !on;
   const regada = document.getElementById('plantas-regada');
-  if (regada) regada.hidden = !on;
+  if (regada) {
+    const planta = on ? plantaPrimeraAlerta(
+      lastPlantasDocs.map((raw) => camposPlanta(raw || {}, (raw && raw.id) || '')),
+      new Date(),
+      plantasTiempo,
+    ) : null;
+    const nombre = planta && planta.nombre ? String(planta.nombre) : '';
+    regada.hidden = !on;
+    regada.textContent = nombre ? `Regada · ${nombre}` : 'Regada';
+    if (nombre) regada.setAttribute('aria-label', `Regada · ${nombre}`);
+    else regada.removeAttribute('aria-label');
+  }
   return !!on;
 }
 
@@ -387,17 +397,18 @@ function bindFrame(frame) {
       watchDot(frame, refreshPlantasAlertaDot, (observer, doc) => {
         observer.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-plantas-alerta'] });
       });
-      if (pendingRegadaFrames.delete(frame)) requestRegada(frame);
     }
     scheduleWarmup();
   });
 }
 
 function requestRegada(frame) {
-  if (readyFrames.has(frame)) {
+  if (!frame || !readyFrames.has(frame)) return false;
+  try {
     frame.contentWindow?.postMessage({ casa: 'regar-alerta' }, location.origin);
-  } else {
-    pendingRegadaFrames.add(frame);
+    return true;
+  } catch {
+    return false;
   }
 }
 

@@ -42,7 +42,7 @@ Casa precarga Go y Tablón en reposo después de cargar la pestaña visible. Al 
 
 Tablón agrupa los repintados de Firestore en uno por fotograma.
 
-- **Casa:** Tablón aprovecha la sesión de Casa durante la precarga. «Regada» espera a que cargue Plantas si hace falta y riega la primera alerta, con las rojas antes que las amarillas.
+- **Casa:** Tablón monta con la sesión de Casa. Validar/canjear solo si el iframe ya tiene Auth. «Regada · nombre» riega esa planta; si Plantas aún no cargó, no riega luego solo.
 
 Guardias de Pages (Node, `test/pages-guards.test.mjs`, sin red ni secretos):
 

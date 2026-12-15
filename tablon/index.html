@@ -53,10 +53,11 @@ const status = document.querySelector('#google-status'), signIn = document.query
 const hideEmbeddedChrome = () => { if (!embedded) return; signIn.hidden = true; signOut.hidden = true; childSignIn.hidden = true; childLogin.hidden = true; };
 const hideBoard = () => { boardMod?.unmount?.(); document.title = 'Tablón'; const h = document.querySelector('.top h1'); if (h) h.textContent = 'Tablón'; };
 window.tablonRemoteCall = async (name, item) => {
-  if (!functionsClient) throw new Error('Sesión no autenticada.');
-  if (!authService.currentUser && parentOk()) await authService.authStateReady();
+  if (!functionsClient || !authService) throw new Error('Sesión no autenticada.');
+  if (!authService.currentUser && parentOk() && authService.authStateReady) {
+    await authService.authStateReady();
+  }
   const user = authService.currentUser;
-  // Las funciones de Tablón requieren request.auth del SDK de Firebase.
   if (!user) throw new Error('Sesión no autenticada.');
   await authApi.getIdToken(user, true);
   const eventId = crypto.randomUUID();
@@ -64,7 +65,7 @@ window.tablonRemoteCall = async (name, item) => {
   if (name === 'validateRedemption' || name === 'rejectRedemption') return functionsApi.httpsCallable(functionsClient, name)({ redemptionId: item.redemptionId, eventId });
   return functionsApi.httpsCallable(functionsClient, name)({ taskId: item.id, eventId, ...(window.tablonBoardDay === 'yesterday' ? { period: 'yesterday' } : {}) });
 };
-const remoteMode = () => !!functionsClient && (!!authService?.currentUser || parentOk());
+const remoteMode = () => !!functionsClient && !!authService?.currentUser;
 window.tablonRemoteMode = remoteMode;
 window.tablonCatalogCall = (collection, operation, id, payload) => {
   if (!authService?.currentUser || !functionsClient) throw new Error('Sesión adulta necesaria.');

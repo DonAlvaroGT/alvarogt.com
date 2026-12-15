@@ -16,7 +16,7 @@ import {
   parseTs,
   ymdMadrid,
   abonoHtml as abonoCuerpo,
-} from './logic.mjs?v=20261215a';
+} from './logic.mjs?v=20261215c';
 import { fetchTiempo } from '../go/tiempo.mjs?v=20261120c';
 import { sizeForFoto } from './foto-size.mjs?v=20261129a';
 
@@ -41,7 +41,6 @@ let colRef = null;
 let unsub = null;
 let plantas = [];
 let plantasCargadas = false;
-let riegoPendiente = false;
 let regandoAlerta = false;
 let filtro = 'todas';
 let undos = new Map();
@@ -290,10 +289,6 @@ function listenPlantas() {
     plantas = snap.docs.map(fromSnap);
     plantasCargadas = true;
     paint();
-    if (riegoPendiente) {
-      riegoPendiente = false;
-      void regarPrimeraAlerta();
-    }
   }, (err) => {
     console.error('plantas', err);
     const box = $('#list');
@@ -490,7 +485,6 @@ function showGate(msg) {
   if (unsub) { unsub(); unsub = null; }
   plantas = [];
   plantasCargadas = false;
-  riegoPendiente = false;
   fichaId = null;
   try { document.documentElement.setAttribute('data-plantas-alerta', '0'); } catch {}
   $('#app').hidden = true;
@@ -641,10 +635,7 @@ function wireUi() {
   window.addEventListener('popstate', onPopFicha);
   if (embedded) window.addEventListener('message', (event) => {
     if (event.origin !== location.origin || event.source !== window.parent || event.data?.casa !== 'regar-alerta' || !parentOk()) return;
-    if (!plantasCargadas) {
-      riegoPendiente = true;
-      return;
-    }
+    if (!plantasCargadas) return;
     void regarPrimeraAlerta();
   });
   $('#btn-alta').addEventListener('click', () => {

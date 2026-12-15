@@ -130,9 +130,13 @@ export function ordenarPlantas(list, now, tiempo) {
   });
 }
 
-export function idPrimeraAlerta(list, now = new Date(), tiempo) {
+export function plantaPrimeraAlerta(list, now = new Date(), tiempo) {
   const alertas = list.filter((planta) => alertaRiego(planta, now, tiempo));
-  return ordenarPlantas(alertas, now, tiempo)[0]?.id ?? null;
+  return ordenarPlantas(alertas, now, tiempo)[0] ?? null;
+}
+
+export function idPrimeraAlerta(list, now = new Date(), tiempo) {
+  return plantaPrimeraAlerta(list, now, tiempo)?.id ?? null;
 }
 
 export function filtrarZona(list, zona) {

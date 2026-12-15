@@ -15,4 +15,6 @@ test('Tablón intenta montar durante la precarga con una sesión válida de Casa
   assert.match(parentPath, /setStatus\('Tablón no disponible'\)/);
   assert.doesNotMatch(parentPath, /signOut/);
   assert.match(inlineModule, /const casaSession = parentOk\(\);\s*if \(!embedded\) void auth\.signOut\(service\);/);
+  assert.match(inlineModule, /const remoteMode = \(\) => !!functionsClient && !!authService\?\.currentUser;/);
+  assert.doesNotMatch(inlineModule, /remoteMode = \(\) => !!functionsClient && \(\!\!authService\?\.currentUser \|\| parentOk\(\)\)/);
 });
