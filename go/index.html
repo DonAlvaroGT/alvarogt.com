@@ -188,7 +188,7 @@
 <script src="/pie.js?v=20260930b"></script>
 <script type="module">
   import { recetario } from './recetas.mjs?v=20261215';
-  import { tripOn, tripLineText, tripSoon } from './trip_line.mjs?v=20260929a';
+  import { tripOn, tripLineText, tripSoon, tripSoonTitle } from './trip_line.mjs?v=20261215a';
   import { menuDelDia } from './comedor.mjs?v=20260929a';
   import { formatPublicado } from './stamp.mjs?v=20260929a';
   import { nachoRopa } from './ropa.mjs?v=20261019b';
@@ -273,8 +273,11 @@
     box.innerHTML=days.map(day=>card(day,dayLabel(vista,day.date,todayYmd),tripOn(viajesList,day.date),comedorPayload,vista)).join('');
     recipes.renderDays();
   }
-  function setTripSoonFlag(on){
+  function setTripSoonFlag(on, title){
     document.documentElement.setAttribute('data-trip-soon', on ? '1' : '0');
+    const t = typeof title === 'string' ? title.trim() : '';
+    if (on && t) document.documentElement.setAttribute('data-trip-title', t);
+    else document.documentElement.removeAttribute('data-trip-title');
   }
   async function startApp(){
     if(started)return;
@@ -312,7 +315,8 @@
         events:mergeEvents(eventsFromReglas(reglas,date),fromCal[date]||[]),
       };
     }
-    setTripSoonFlag(tripSoon(viajesList,todayYmd,nextYmd(todayYmd)));
+    const tomorrow=nextYmd(todayYmd);
+    setTripSoonFlag(tripSoon(viajesList,todayYmd,tomorrow), tripSoonTitle(viajesList,todayYmd,tomorrow));
     renderDays();
     try{
       const stamp=formatPublicado(data&&data.generated_at);

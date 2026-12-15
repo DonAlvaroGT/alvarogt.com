@@ -1,7 +1,7 @@
 import {
   isAdult, srcFor, tabFromPath, VIEWS,
   boot, showGate, showShell, showView, openTab, shouldOpenTablonQueue,
-  isHoyVisible, paintHoy, onHoyCard, iconoCielo, fechaHoyEtiqueta,
+  isHoyVisible, paintHoy, onHoyCard, iconoCielo, fechaHoyEtiqueta, etiquetaHoyViaje,
   showExpiredOverlay, hideExpiredOverlay,
   isFrameDead, resumeActiveIfDead, reloadView,
   lastAdultHint, rememberAdult, HINT_KEY, googleParams, isStandaloneDisplay,
@@ -665,7 +665,11 @@ test('punto de Viajes si Go marca viaje hoy o mañana (Gugus Madrid)', () => {
     getAttribute(name) { return name === 'data-trip-soon' ? '0' : null; }
   };
   const htmlOn = {
-    getAttribute(name) { return name === 'data-trip-soon' ? '1' : null; }
+    getAttribute(name) {
+      if (name === 'data-trip-soon') return '1';
+      if (name === 'data-trip-title') return 'Gugus Madrid 1 día';
+      return null;
+    }
   };
   goFrame.contentDocument = { body: {}, documentElement: htmlOff };
   goFrame.contentWindow = { location: { href: 'https://alvarogt.com/go/' } };
@@ -677,6 +681,7 @@ test('punto de Viajes si Go marca viaje hoy o mañana (Gugus Madrid)', () => {
   assert.equal(refreshViajesTripDot(), true);
   assert.equal(d.viajes.classList.contains('has-trip'), true);
   assert.equal(d.viajes.querySelector('.tab-dot').hidden, false);
+  assert.equal(document.getElementById('hoy-viaje').textContent, 'Gugus Madrid 1 día');
   setViajesTripDot(false);
   assert.equal(d.viajes.classList.contains('has-trip'), false);
   assert.equal(d.viajes.querySelector('.tab-dot').hidden, true);

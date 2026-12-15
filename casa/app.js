@@ -115,6 +115,12 @@ export function iconoCielo(day) {
   return '☀️';
 }
 
+export function etiquetaHoyViaje(trip, title) {
+  if (!trip) return 'Sin viaje cerca';
+  const t = typeof title === 'string' ? title.trim() : '';
+  return t || 'Hoy o mañana hay viaje';
+}
+
 export function fechaHoyEtiqueta(now = new Date()) {
   const txt = new Intl.DateTimeFormat('es-ES', {
     weekday: 'long',
@@ -143,7 +149,7 @@ export function paintHoy() {
   }
   for (const [id, label] of [
     ['hoy-cola', queue ? 'Hay cola por validar' : 'Nada pendiente'],
-    ['hoy-viaje', trip ? 'Hoy o mañana hay viaje' : 'Sin viaje cerca'],
+    ['hoy-viaje', etiquetaHoyViaje(trip, lastViajeTitulo)],
     ['hoy-riego', watering ? regada?.textContent || 'Regada' : 'Plantas al día']
   ]) {
     const status = document.getElementById(id);
@@ -187,9 +193,14 @@ export function refreshTablonQueueDot() {
   return setTablonQueueDot(pending);
 }
 
-export function setViajesTripDot(on) {
+let lastViajeTitulo = '';
+
+export function setViajesTripDot(on, title) {
   const btn = document.querySelector('#tabs button[data-view="viajes"]');
   if (!btn) return false;
+  if (title !== undefined || !on) {
+    lastViajeTitulo = on && typeof title === 'string' ? title.trim() : '';
+  }
   btn.classList.toggle('has-trip', !!on);
   const dot = btn.querySelector('.tab-dot');
   if (dot && dot.hidden === !!on) dot.hidden = !on;
@@ -208,15 +219,26 @@ export function readTripSoonFromGoFrame(frame) {
   }
 }
 
+export function readTripTitleFromGoFrame(frame) {
+  try {
+    if (!frame || isFrameDead(frame)) return '';
+    const html = frame.contentDocument && frame.contentDocument.documentElement;
+    if (!html || typeof html.getAttribute !== 'function') return '';
+    return String(html.getAttribute('data-trip-title') || '').trim();
+  } catch {
+    return '';
+  }
+}
+
 export function refreshViajesTripDot() {
   const scroller = document.querySelector('#scroller');
   const frame = scroller && scroller.querySelector('iframe[data-casa-view="go"]');
   const soon = readTripSoonFromGoFrame(frame);
   if (soon === null) {
-    setViajesTripDot(false);
+    setViajesTripDot(false, '');
     return false;
   }
-  return setViajesTripDot(soon);
+  return setViajesTripDot(soon, readTripTitleFromGoFrame(frame));
 }
 
 export function applyViajesHoy(frame) {
@@ -454,7 +476,7 @@ function bindFrame(frame) {
     if (view === 'tablon') watchTablonQueue(frame);
     if (view === 'go') {
       watchDot(frame, refreshViajesTripDot, (observer, doc) => {
-        observer.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-trip-soon'] });
+        observer.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-trip-soon', 'data-trip-title'] });
       });
     }
     if (view === 'plantas') {
