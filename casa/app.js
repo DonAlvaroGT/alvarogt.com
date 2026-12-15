@@ -1,4 +1,4 @@
-import { camposPlanta, alertaRiego, plantaPrimeraAlerta } from '../plantas/logic.mjs?v=20261215c';
+import { camposPlanta, alertaRiego, plantaPrimeraAlerta, ymdMadrid } from '../plantas/logic.mjs?v=20261215c';
 import { fetchTiempo } from '../go/tiempo.mjs?v=20261016f';
 
 export const VIEWS = { go: '/go/', tablon: '/tablon/', viajes: '/viajes/', plantas: '/plantas/' };
@@ -109,11 +109,38 @@ export function isHoyVisible() {
     document.querySelector('#hoy')?.hidden === false;
 }
 
+export function iconoCielo(day) {
+  if (!day || (day.rain_probability == null && day.max == null && day.min == null)) return '';
+  if (typeof day.rain_probability === 'number' && day.rain_probability >= 45) return '🌧️';
+  return '☀️';
+}
+
+export function fechaHoyEtiqueta(now = new Date()) {
+  const txt = new Intl.DateTimeFormat('es-ES', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    timeZone: 'Europe/Madrid',
+  }).format(now);
+  return txt.charAt(0).toUpperCase() + txt.slice(1);
+}
+
 export function paintHoy() {
   const queue = document.querySelector('#tabs button[data-view="tablon"]')?.classList.contains('has-queue');
   const trip = document.querySelector('#tabs button[data-view="viajes"]')?.classList.contains('has-trip');
   const watering = document.querySelector('#tabs button[data-view="plantas"]')?.classList.contains('has-plantas');
   const regada = document.getElementById('plantas-regada');
+  const fecha = document.getElementById('hoy-fecha');
+  const cielo = document.getElementById('hoy-cielo');
+  if (fecha) {
+    const label = fechaHoyEtiqueta();
+    if (fecha.textContent !== label) fecha.textContent = label;
+  }
+  if (cielo) {
+    const day = plantasTiempo && plantasTiempo[ymdMadrid()];
+    const icon = iconoCielo(day);
+    if (cielo.textContent !== icon) cielo.textContent = icon;
+  }
   for (const [id, label] of [
     ['hoy-cola', queue ? 'Hay cola por validar' : 'Nada pendiente'],
     ['hoy-viaje', trip ? 'Hoy o mañana hay viaje' : 'Sin viaje cerca'],
@@ -541,15 +568,17 @@ export function showView(name, { openQueue = false, showDay = false } = {}) {
 }
 
 export function openTab(name) {
+  if (!TAB_NAMES.includes(name)) return;
   const openQueue = name === 'tablon' &&
     shouldOpenTablonQueue(document.querySelector('#tabs button[data-view="tablon"]'));
-  if (name === 'go') {
-    if (isHoyVisible()) return showView('go', { showDay: true });
-    const scroller = document.querySelector('#scroller');
-    const go = scroller && scroller.querySelector('iframe[data-casa-view="go"]');
-    if (go && go.classList.contains('is-active')) return showView('go');
-    return showView('go', { showDay: true });
+  if (isHoyVisible()) {
+    if (name === 'go') return showView('go', { showDay: true });
+    return showView(name, { openQueue });
   }
+  const scroller = document.querySelector('#scroller');
+  const frame = scroller && scroller.querySelector(`iframe[data-casa-view="${name}"]`);
+  if (frame && frame.classList.contains('is-active')) return showView('go');
+  if (name === 'go') return showView('go', { showDay: true });
   return showView(name, { openQueue });
 }
 
@@ -703,6 +732,7 @@ async function setupGoogle(setStatus, markLogin, wasLogin, clearLogin) {
           plantasTiempo = t;
           lastPlantasAlerta = plantasNeedDot(lastPlantasDocs);
           refreshPlantasAlertaDot();
+          paintHoy();
         });
         firestore.onSnapshot(firestore.collection(db, 'plantas_casa'), (snap) => {
           const rows = snap.docs.map((d) => {

@@ -1,7 +1,7 @@
 import {
   isAdult, srcFor, tabFromPath, VIEWS,
   boot, showGate, showShell, showView, openTab, shouldOpenTablonQueue,
-  isHoyVisible, paintHoy, onHoyCard,
+  isHoyVisible, paintHoy, onHoyCard, iconoCielo, fechaHoyEtiqueta,
   showExpiredOverlay, hideExpiredOverlay,
   isFrameDead, resumeActiveIfDead, reloadView,
   lastAdultHint, rememberAdult, HINT_KEY, googleParams, isStandaloneDisplay,
@@ -159,6 +159,8 @@ function mockDom() {
     '#hoy-cola': el(),
     '#hoy-viaje': el(),
     '#hoy-riego': el(),
+    '#hoy-fecha': el(),
+    '#hoy-cielo': el(),
     '#scroller': scroller,
     '#session-overlay': overlay,
     '#mono-egg': egg,
@@ -238,6 +240,32 @@ test('Casa restaura la última pestaña; Hoy y Go se alternan', () => {
   openTab('go');
   assert.equal(isHoyVisible(), true);
   assert.equal(lastHoy(), true);
+
+  openTab('viajes');
+  assert.equal(isHoyVisible(), false);
+  openTab('viajes');
+  assert.equal(isHoyVisible(), true);
+  openTab('tablon');
+  assert.equal(isHoyVisible(), false);
+  openTab('tablon');
+  assert.equal(isHoyVisible(), true);
+  openTab('plantas');
+  assert.equal(isHoyVisible(), false);
+  openTab('plantas');
+  assert.equal(isHoyVisible(), true);
+});
+
+test('Hoy muestra fecha e icono de cielo', () => {
+  assert.equal(iconoCielo({ rain_probability: 45, max: 12 }), '🌧️');
+  assert.equal(iconoCielo({ rain_probability: 10, max: 22 }), '☀️');
+  assert.equal(iconoCielo(null), '');
+  mockDom();
+  const ymd = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  applyPlantasSnapshot([], new Date(), { [ymd]: { rain_probability: 80, min: 4, max: 9 } });
+  showShell();
+  assert.match(fechaHoyEtiqueta(), /\d/);
+  assert.match(document.getElementById('hoy-fecha').textContent, /\d/);
+  assert.equal(document.getElementById('hoy-cielo').textContent, '🌧️');
 });
 
 test('Hoy refleja los avisos y abre Viajes y Plantas', () => {
@@ -615,12 +643,16 @@ test('la tarjeta y la pestaña Tablón abren el mismo iframe y su cola si hay pe
   assert.deepEqual(messages, [{ data: { casa: 'open-queue' }, targetOrigin: origin }]);
 
   clickTab({ target: d.tablon });
-  assert.equal(messages.length, 2);
+  assert.equal(isHoyVisible(), true);
+  assert.equal(messages.length, 1);
   showView('tablon');
-  assert.equal(messages.length, 2);
+  assert.equal(isHoyVisible(), false);
+  assert.equal(messages.length, 1);
   queue.children.length = 0;
+  refreshTablonQueueDot();
   clickTab({ target: d.tablon });
-  assert.equal(messages.length, 2);
+  assert.equal(isHoyVisible(), true);
+  assert.equal(messages.length, 1);
   assert.equal(shouldOpenTablonQueue(d.tablon), false);
 });
 
