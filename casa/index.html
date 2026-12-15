@@ -96,10 +96,25 @@
         clamp(20px, 5vh, 48px) max(16px, 4vw, env(safe-area-inset-left, 0px));
       overflow: auto;
     }
-    #hoy h1 {
+    #hoy-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 10px 16px;
+    }
+    #hoy-head h1 {
       margin: 0;
       font: 400 clamp(2.75rem, 8vw, 5rem)/1 Georgia, serif;
     }
+    #hoy-meta {
+      margin: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: #5c5a53;
+      font-size: clamp(.95rem, 2.4vw, 1.2rem);
+    }
+    #hoy-cielo { font-size: 1.35em; line-height: 1; }
     .hoy-cards {
       display: grid;
       flex: 1;
@@ -260,7 +275,10 @@
   </section>
   <div id="shell" hidden>
     <section id="hoy" aria-labelledby="hoy-title" hidden>
-      <h1 id="hoy-title">Hoy</h1>
+      <div id="hoy-head">
+        <h1 id="hoy-title">Hoy</h1>
+        <p id="hoy-meta"><span id="hoy-fecha"></span><span id="hoy-cielo" role="img"></span></p>
+      </div>
       <div class="hoy-cards">
         <button type="button" class="hoy-card" data-hoy-card="dia">
           <strong>Día</strong><span>Cole, comida, extra</span>
@@ -303,6 +321,6 @@
     </svg>
     <span>primo listo</span>
   </button>
-  <script type="module" src="./app.js?v=20261215f"></script>
+  <script type="module" src="./app.js?v=20261215j"></script>
 </body>
 </html>

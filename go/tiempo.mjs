@@ -1,5 +1,5 @@
 export const MADRID = { latitude: 40.4168, longitude: -3.7038 };
-export const TIEMPO_URL = 'https://api.open-meteo.com/v1/forecast?latitude=40.4168&longitude=-3.7038&daily=temperature_2m_min,temperature_2m_max,precipitation_probability_max&timezone=Europe%2FMadrid&forecast_days=14&past_days=6';
+export const TIEMPO_URL = 'https://api.open-meteo.com/v1/forecast?latitude=40.4168&longitude=-3.7038&daily=temperature_2m_min,temperature_2m_max,precipitation_probability_max,weathercode&timezone=Europe%2FMadrid&forecast_days=14&past_days=6';
 
 export function parseTiempo(payload) {
   const daily = payload && payload.daily;
@@ -12,12 +12,14 @@ export function parseTiempo(payload) {
     const minRaw = Array.isArray(daily.temperature_2m_min) ? daily.temperature_2m_min[i] : null;
     const maxRaw = Array.isArray(daily.temperature_2m_max) ? daily.temperature_2m_max[i] : null;
     const rainRaw = Array.isArray(daily.precipitation_probability_max) ? daily.precipitation_probability_max[i] : null;
+    const codeRaw = Array.isArray(daily.weathercode) ? daily.weathercode[i] : null;
     const min = typeof minRaw === 'number' ? minRaw : null;
     const max = typeof maxRaw === 'number' ? maxRaw : null;
     out[date] = {
       min,
       max,
       rain_probability: typeof rainRaw === 'number' ? rainRaw : null,
+      weathercode: typeof codeRaw === 'number' ? codeRaw : null,
     };
   }
   return Object.keys(out).length ? out : null;

@@ -43,7 +43,7 @@ Casa precarga Go y Tablón en reposo después de cargar la pestaña visible. Al 
 Tablón agrupa los repintados de Firestore en uno por fotograma.
 
 - **Casa:** Tablón monta con la sesión de Casa. Validar/canjear solo si el iframe ya tiene Auth. «Regada · nombre» riega esa planta; si Plantas aún no cargó, no riega luego solo.
-- **Hoy en Casa:** al entrar, si no hay pestaña guardada, cuatro tarjetas. **Go** abre la agenda (Hoy / Semana / Próxima); tocarlo otra vez vuelve a las tarjetas. Se recuerda la última pestaña.
+- **Hoy en Casa:** fecha (se actualiza al cambiar el día) y cielo Open-Meteo (sol, nubes, lluvia…). El tiempo no espera a Google. Solo **Go** alterna con Hoy; Tablón sigue abriendo la cola. Con Hoy a la vista se precargan Tablón y Go inactivos (el aviso de viaje sale del Go oculto).
 
 Guardias de Pages (Node, `test/pages-guards.test.mjs`, sin red ni secretos):
 

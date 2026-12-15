@@ -15,6 +15,12 @@ export function tripSoon(viajes, todayYmd, tomorrowYmd) {
   return !!(tripOn(viajes, todayYmd) || tripOn(viajes, tomorrowYmd));
 }
 
+export function tripSoonTitle(viajes, todayYmd, tomorrowYmd) {
+  const v = tripOn(viajes, todayYmd) || tripOn(viajes, tomorrowYmd);
+  if (!v || typeof v.titulo !== 'string') return '';
+  return v.titulo.trim();
+}
+
 function daysBetween(from, to) {
   const [fy, fm, fd] = from.split('-').map(Number);
   const [ty, tm, td] = to.split('-').map(Number);

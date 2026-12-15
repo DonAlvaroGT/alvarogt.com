@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { coversDay, tripOn, tripLineText, tripSoon } from './trip_line.mjs';
+import { coversDay, tripOn, tripLineText, tripSoon, tripSoonTitle } from './trip_line.mjs';
 
 const disney = {
   id: 'disney-paris',
@@ -58,4 +58,7 @@ assert.equal(tripSoon([gugus], '2026-09-16', '2026-09-17'), true);
 assert.equal(tripSoon([gugus], '2026-09-15', '2026-09-16'), true);
 assert.equal(tripSoon([gugus], '2026-09-17', '2026-09-18'), false);
 assert.equal(tripSoon(viajes, '2026-09-16', '2026-09-17'), false);
+assert.equal(tripSoonTitle([gugus], '2026-09-16', '2026-09-17'), 'Gugus Madrid 1 día');
+assert.equal(tripSoonTitle([gugus], '2026-09-15', '2026-09-16'), 'Gugus Madrid 1 día');
+assert.equal(tripSoonTitle(viajes, '2026-09-16', '2026-09-17'), '');
 console.log('ok trip_line');

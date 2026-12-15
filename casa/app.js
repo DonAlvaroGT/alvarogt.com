@@ -1,5 +1,5 @@
-import { camposPlanta, alertaRiego, plantaPrimeraAlerta } from '../plantas/logic.mjs?v=20261215c';
-import { fetchTiempo } from '../go/tiempo.mjs?v=20261016f';
+import { camposPlanta, alertaRiego, plantaPrimeraAlerta, ymdMadrid } from '../plantas/logic.mjs?v=20261215c';
+import { fetchTiempo } from '../go/tiempo.mjs?v=20261215a';
 
 export const VIEWS = { go: '/go/', tablon: '/tablon/', viajes: '/viajes/', plantas: '/plantas/' };
 export const HOSTS = [
@@ -109,14 +109,75 @@ export function isHoyVisible() {
     document.querySelector('#hoy')?.hidden === false;
 }
 
-export function paintHoy() {
+export function iconoCielo(day) {
+  if (!day) return '';
+  const code = day.weathercode;
+  const rain = day.rain_probability;
+  if (typeof code === 'number') {
+    if (code >= 95) return '⛈️';
+    if ((code >= 71 && code <= 77) || code === 85 || code === 86) return '❄️';
+    if (code >= 51) return '🌧️';
+    if (code === 45 || code === 48) return '🌫️';
+    if (code === 3) return '☁️';
+    if (code === 1 || code === 2) return '⛅';
+    if (code === 0) return '☀️';
+  }
+  if (rain == null && day.max == null && day.min == null) return '';
+  if (typeof rain === 'number' && rain >= 45) return '🌧️';
+  return '☀️';
+}
+
+export function etiquetaHoyViaje(trip, title) {
+  if (!trip) return 'Sin viaje cerca';
+  const t = typeof title === 'string' ? title.trim() : '';
+  return t || 'Hoy o mañana hay viaje';
+}
+
+export function textoCielo(icon) {
+  return ({
+    '☀️': 'Sol',
+    '⛅': 'Nubes y sol',
+    '☁️': 'Nubes',
+    '🌫️': 'Niebla',
+    '🌧️': 'Lluvia',
+    '❄️': 'Nieve',
+    '⛈️': 'Tormenta',
+  })[icon] || '';
+}
+
+export function fechaHoyEtiqueta(now = new Date()) {
+  const txt = new Intl.DateTimeFormat('es-ES', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    timeZone: 'Europe/Madrid',
+  }).format(now);
+  return txt.charAt(0).toUpperCase() + txt.slice(1);
+}
+
+export function paintHoy(now = new Date()) {
   const queue = document.querySelector('#tabs button[data-view="tablon"]')?.classList.contains('has-queue');
   const trip = document.querySelector('#tabs button[data-view="viajes"]')?.classList.contains('has-trip');
   const watering = document.querySelector('#tabs button[data-view="plantas"]')?.classList.contains('has-plantas');
   const regada = document.getElementById('plantas-regada');
+  const fecha = document.getElementById('hoy-fecha');
+  const cielo = document.getElementById('hoy-cielo');
+  fechaYmdPintada = ymdMadrid(now);
+  if (fecha) {
+    const label = fechaHoyEtiqueta(now);
+    if (fecha.textContent !== label) fecha.textContent = label;
+  }
+  if (cielo) {
+    const day = plantasTiempo && plantasTiempo[ymdMadrid(now)];
+    const icon = iconoCielo(day);
+    if (cielo.textContent !== icon) cielo.textContent = icon;
+    const label = textoCielo(icon);
+    if (label) cielo.setAttribute('aria-label', label);
+    else cielo.removeAttribute('aria-label');
+  }
   for (const [id, label] of [
     ['hoy-cola', queue ? 'Hay cola por validar' : 'Nada pendiente'],
-    ['hoy-viaje', trip ? 'Hoy o mañana hay viaje' : 'Sin viaje cerca'],
+    ['hoy-viaje', etiquetaHoyViaje(trip, lastViajeTitulo)],
     ['hoy-riego', watering ? regada?.textContent || 'Regada' : 'Plantas al día']
   ]) {
     const status = document.getElementById(id);
@@ -160,9 +221,14 @@ export function refreshTablonQueueDot() {
   return setTablonQueueDot(pending);
 }
 
-export function setViajesTripDot(on) {
+let lastViajeTitulo = '';
+
+export function setViajesTripDot(on, title) {
   const btn = document.querySelector('#tabs button[data-view="viajes"]');
   if (!btn) return false;
+  if (title !== undefined || !on) {
+    lastViajeTitulo = on && typeof title === 'string' ? title.trim() : '';
+  }
   btn.classList.toggle('has-trip', !!on);
   const dot = btn.querySelector('.tab-dot');
   if (dot && dot.hidden === !!on) dot.hidden = !on;
@@ -181,15 +247,26 @@ export function readTripSoonFromGoFrame(frame) {
   }
 }
 
+export function readTripTitleFromGoFrame(frame) {
+  try {
+    if (!frame || isFrameDead(frame)) return '';
+    const html = frame.contentDocument && frame.contentDocument.documentElement;
+    if (!html || typeof html.getAttribute !== 'function') return '';
+    return String(html.getAttribute('data-trip-title') || '').trim();
+  } catch {
+    return '';
+  }
+}
+
 export function refreshViajesTripDot() {
   const scroller = document.querySelector('#scroller');
   const frame = scroller && scroller.querySelector('iframe[data-casa-view="go"]');
   const soon = readTripSoonFromGoFrame(frame);
   if (soon === null) {
-    setViajesTripDot(false);
+    setViajesTripDot(false, '');
     return false;
   }
-  return setViajesTripDot(soon);
+  return setViajesTripDot(soon, readTripTitleFromGoFrame(frame));
 }
 
 export function applyViajesHoy(frame) {
@@ -271,6 +348,32 @@ export function readPlantasAlertaFromFrame(frame) {
 let lastPlantasAlerta = false;
 let lastPlantasDocs = [];
 let plantasTiempo = null;
+let fechaYmdPintada = '';
+let tiempoPedido = false;
+
+export function tickFechaHoy(now = new Date()) {
+  const y = ymdMadrid(now);
+  if (y === fechaYmdPintada) return false;
+  paintHoy(now);
+  return true;
+}
+
+export function ensureTiempo() {
+  if (tiempoPedido) return;
+  tiempoPedido = true;
+  void fetchTiempo().then((t) => {
+    if (!t) {
+      tiempoPedido = false;
+      return;
+    }
+    plantasTiempo = t;
+    lastPlantasAlerta = plantasNeedDot(lastPlantasDocs);
+    refreshPlantasAlertaDot();
+    paintHoy();
+  }).catch(() => {
+    tiempoPedido = false;
+  });
+}
 
 export function applyPlantasSnapshot(docs, now, tiempo) {
   lastPlantasDocs = docs || [];
@@ -427,7 +530,7 @@ function bindFrame(frame) {
     if (view === 'tablon') watchTablonQueue(frame);
     if (view === 'go') {
       watchDot(frame, refreshViajesTripDot, (observer, doc) => {
-        observer.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-trip-soon'] });
+        observer.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-trip-soon', 'data-trip-title'] });
       });
     }
     if (view === 'plantas') {
@@ -479,6 +582,20 @@ function scheduleWarmup() {
   const shell = document.querySelector('#shell');
   const scroller = document.querySelector('#scroller');
   if (!scroller || !shell || shell.hidden || document.visibilityState === 'hidden' || pendingWarmups.has(scroller)) return;
+  if (isHoyVisible()) {
+    const next = ['tablon', 'go'].find((view) => !scroller.querySelector(`iframe[data-casa-view="${view}"]`));
+    if (!next) return;
+    pendingWarmups.add(scroller);
+    const warm = () => {
+      pendingWarmups.delete(scroller);
+      const overlay = document.querySelector('#session-overlay');
+      if (shell.hidden || overlay?.hidden === false || document.visibilityState === 'hidden' || !isHoyVisible()) return;
+      ensureFrame(scroller, next, false);
+    };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(warm, { timeout: 1500 });
+    else if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(warm, 180));
+    return;
+  }
   const active = scrollerFrames().find((frame) => frame.classList.contains('is-active'));
   if (!readyFrames.has(active)) return;
   const next = ['go', 'tablon'].find((view) => !scroller.querySelector(`iframe[data-casa-view="${view}"]`));
@@ -499,20 +616,29 @@ function scheduleWarmup() {
 }
 
 export function showView(name, { openQueue = false, showDay = false } = {}) {
-  const view = TAB_NAMES.includes(name) ? name : 'go';
+  const known = TAB_NAMES.includes(name);
+  const view = known ? name : 'go';
   const src = srcFor(view);
   const scroller = document.querySelector('#scroller');
   if (!scroller) {
     rememberTab(view);
-    rememberHoy(view === 'go' && !showDay);
+    rememberHoy(view === 'go' && !showDay && known);
     markTab(view);
     return src;
   }
   const hoy = document.querySelector('#hoy');
-  const showHoy = !!hoy && view === 'go' && !showDay;
+  const showHoy = !!hoy && view === 'go' && !showDay && known;
   if (hoy) hoy.hidden = !showHoy;
   scroller.hidden = showHoy;
   if (showHoy) paintHoy();
+  if (showHoy) {
+    rememberTab('go');
+    rememberHoy(true);
+    markTab('go');
+    ensureTiempo();
+    scheduleWarmup();
+    return src;
+  }
   const previous = scrollerFrames().find((frame) => frame.classList.contains('is-active'));
   const frame = ensureFrame(scroller, view, true);
   if (previous !== frame) {
@@ -541,6 +667,7 @@ export function showView(name, { openQueue = false, showDay = false } = {}) {
 }
 
 export function openTab(name) {
+  if (!TAB_NAMES.includes(name)) return;
   const openQueue = name === 'tablon' &&
     shouldOpenTablonQueue(document.querySelector('#tabs button[data-view="tablon"]'));
   if (name === 'go') {
@@ -644,6 +771,13 @@ export function boot() {
     requestRegada(ensureFrame(scroller, 'plantas', false));
   });
   document.getElementById('mono-egg')?.addEventListener('pointerdown', dismissMonoEgg);
+  if (!globalThis.__casaFechaTick) {
+    globalThis.__casaFechaTick = setInterval(() => tickFechaHoy(), 60_000);
+    if (typeof globalThis.__casaFechaTick.unref === 'function') globalThis.__casaFechaTick.unref();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') tickFechaHoy();
+    });
+  }
 
   window.addEventListener('pageshow', (ev) => {
     if (ev.persisted && liveShell()) resumeActiveIfDead();
@@ -699,11 +833,7 @@ async function setupGoogle(setStatus, markLogin, wasLogin, clearLogin) {
       if (plantasWatch) return;
       plantasWatch = true;
       try {
-        void fetchTiempo().then((t) => {
-          plantasTiempo = t;
-          lastPlantasAlerta = plantasNeedDot(lastPlantasDocs);
-          refreshPlantasAlertaDot();
-        });
+        ensureTiempo();
         firestore.onSnapshot(firestore.collection(db, 'plantas_casa'), (snap) => {
           const rows = snap.docs.map((d) => {
             const data = d.data() || {};
