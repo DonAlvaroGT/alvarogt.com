@@ -209,7 +209,10 @@
       top: 0;
       height: var(--tabs-hit);
     }
-    #tabs button[hidden] { display: none !important; }
+    #tabs button[hidden],
+    #tabs button[data-view="viajes"][aria-selected="true"] ~ #plantas-regada {
+      display: none !important;
+    }
     #tabs #plantas-regada {
       flex: 0 0 auto;
       margin-left: 2px;
