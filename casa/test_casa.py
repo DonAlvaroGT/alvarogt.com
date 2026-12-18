@@ -61,6 +61,15 @@ class CasaShellTests(unittest.TestCase):
         self.assertNotIn("<audio", HTML)
         self.assertNotIn("speechSynthesis", HTML)
 
+    def test_watering_shortcut_is_scoped_to_selected_viajes(self):
+        tabs = HTML.split('<nav id="tabs"', 1)[1].split('</nav>', 1)[0]
+        self.assertRegex(tabs, r'data-view="viajes"[\s\S]*data-view="plantas"[\s\S]*id="plantas-regada" hidden')
+        self.assertEqual(tabs.count('id="plantas-regada"'), 1)
+        self.assertRegex(
+            HTML,
+            r'#tabs button\[data-view="viajes"\]\[aria-selected="true"\] ~ #plantas-regada\s*\{\s*display: none !important;',
+        )
+
     def test_no_client_email_allowlist(self):
         self.assertNotIn("@gmail.com", JS)
         self.assertNotIn("@alvarogt.com", JS)
@@ -146,7 +155,7 @@ class CasaShellTests(unittest.TestCase):
         self.assertNotIn("setAppBadge", JS)
         self.assertNotIn("pushManager", JS)
         self.assertEqual(HTML.count('class="tab-dot"'), 4)
-        self.assertEqual(HTML.count('data-view="'), 4)
+        self.assertEqual(HTML.count('<button type="button" data-view="'), 4)
         self.assertNotIn('data-view="deporte"', HTML)
         self.assertIn("button[hidden]", HTML)
         self.assertNotIn("Notification", JS)
