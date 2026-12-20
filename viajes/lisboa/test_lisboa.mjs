@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { effectiveDate, identifyLisboaTrip, itinerary, lisboaCardHref, madridDifference, readLisboaDocument, selectLisboa, validDate } from './logic.mjs';
+import { effectiveDate, identifyLisboaTrip, itinerary, lisboaCardHref, madridDifference, mapsHref, readLisboaDocument, selectDay, selectLisboa, sortSchedule, validDate } from './logic.mjs';
 import { mergeViajes } from '../logic.mjs';
 
 const payload = ficha => ({ schema_version: 1, viajes: [
@@ -172,4 +172,92 @@ test('el filtro descarta datos privados en los cinco campos del día', () => {
       plan: privado, horarios: [{ hora: '09:30', actividad: privado }], tiempo: privado, lugar: privado, manana: privado }] })).dias;
     assert.deepEqual({ plan, horarios, tiempo, lugar, manana }, { plan: [], horarios: [], tiempo: null, lugar: null, manana: null }, privado);
   }
+});
+
+test('selector: fechas del documento ordenadas, Lisboa automática y enlace limitado a un día disponible', () => {
+  const body = payload({ dias: [...dias, { fecha: '2032-04-07', tipo: 'centro' }] });
+  body.viajes[1].fin = '2032-04-07';
+  const trip = selectLisboa(body);
+  const now = new Date('2032-04-04T23:15:00Z');
+  assert.deepEqual(trip.dias.map(d => d.fecha), ['2032-04-04', '2032-04-05', '2032-04-06', '2032-04-07']);
+  assert.deepEqual(selectDay(trip, '', now), { dia: trip.dias[1], hoy: '2032-04-05', dentro: true, manual: false });
+  assert.deepEqual(selectDay(trip, '?fecha=2032-04-07&vista=dia', now),
+    { dia: trip.dias[3], hoy: '2032-04-05', dentro: true, manual: true });
+  for (const search of ['?fecha=2032-04-10', '?fecha=2032-04-04&fecha=2032-04-07', '?fecha=2032-4-04']) {
+    assert.deepEqual(selectDay(trip, search, now), selectDay(trip, '', now));
+  }
+  assert.equal(selectDay(trip, '', new Date('2031-12-01T10:00Z')).dia, trip.dias[0]);
+  assert.equal(selectDay(selectLisboa(payload({})), '', now).dia, null);
+});
+
+test('cuatro tipos de reserva; la hora es opcional, los intervalos son válidos y no se copian URLs', () => {
+  const trip = selectLisboa(payload({
+    hotel: { nombre: 'Hotel anterior de ejemplo' }, parking: { ubicacion: 'Zona anterior de ejemplo' },
+    reservas: [
+      { tipo: 'comida', nombre: 'Fonda de ejemplo', fecha: '2032-04-04', direccion: 'Rua Inventada 1', url: 'https://example.test/ignorar' },
+      { tipo: 'entrada', nombre: 'Museo de ejemplo', fecha: '2032-04-05', hora: '09:45', hasta: '10:15', direccion: '  Praça Inventada 2  ' },
+      { tipo: 'entrada', nombre: 'Galería de ejemplo', fecha: '2032-04-05', hora: '16:00', hasta: '15:45', localizador: 'IGNORAR' },
+      { tipo: 'comida', nombre: 'Reserva de ejemplo', hasta: '19:50' },
+      { tipo: 'hotel', nombre: 'Hotel inventado', noches: 2, fecha_entrada: '2032-04-04', fecha_salida: '2032-04-06', hora_entrada: '15:15', hora_salida: '25:30' },
+      { tipo: 'parking', ubicacion: 'Zona de ejemplo', direccion: 'Calle Inventada 7', fecha_entrega: '2032-04-04', fecha_recogida: '2032-04-06', entrega: '08:05' },
+      { tipo: 'entrada', nombre: 'No mostrar', fecha: '2032-02-31' },
+      { tipo: 'comida', nombre: 'No mostrar', fecha: '2032-04-07' },
+      { tipo: 'constructor', nombre: 'No mostrar', fecha: '2032-04-05' },
+      { tipo: 'comida', nombre: '<img src=x>' }
+    ]
+  }));
+  assert.deepEqual(trip.reservas.map(({ fecha, hora, hasta }) => [fecha, hora, hasta]), [
+    ['2032-04-04', null, null], ['2032-04-05', '09:45', '10:15'], ['2032-04-05', '16:00', null], [null, null, null]
+  ]);
+  assert.equal(trip.reservas[1].direccion, 'Praça Inventada 2');
+  assert.equal(trip.hotel.nombre, 'Hotel inventado');
+  assert.equal(trip.hotel.fecha_entrada, '2032-04-04');
+  assert.equal(trip.hotel.hora_entrada, '15:15');
+  assert.equal(trip.hotel.hora_salida, undefined);
+  assert.equal(trip.parking.fecha_recogida, '2032-04-06');
+  assert.equal(trip.parking.direccion, 'Calle Inventada 7');
+  assert.doesNotMatch(JSON.stringify(trip), /IGNORAR|https:|No mostrar/);
+});
+
+test('reservas, lugares y textos tienen límites; los bloques antiguos siguen siendo compatibles', () => {
+  const long = 'Paseo '.repeat(60).trim();
+  const trip = selectLisboa(payload({
+    parking: { ubicacion: 'Zona anterior' },
+    reservas: [
+      { tipo: 'parking', fecha_entrega: '2032-04-06', fecha_recogida: '2032-04-04' },
+      ...Array.from({ length: 25 }, () => ({ tipo: 'comida', nombre: 'Fonda de ejemplo', hora: '25:05' }))
+    ],
+    dias: [{ ...dias[1], tiempo: long, manana: 'a'.repeat(401),
+      lugar: [{ nombre: 'Plaza de prueba', descripcion: long, direccion: 'Rua Inventada 6', mapa: 'https://example.test' },
+        ...Array.from({ length: 13 }, () => ({ nombre: 'Galería de ejemplo' }))] }]
+  }));
+  assert.equal(trip.parking.ubicacion, 'Zona anterior');
+  assert.equal(trip.reservas.length, 23);
+  assert.equal(trip.reservas[0].hora, null);
+  assert.equal(trip.dias[0].tiempo, long);
+  assert.equal(trip.dias[0].manana, null);
+  assert.equal(trip.dias[0].lugar.length, 12);
+  assert.deepEqual(trip.dias[0].lugar[0], { nombre: 'Plaza de prueba', descripcion: long, direccion: 'Rua Inventada 6' });
+  assert.equal(selectLisboa(payload({ dias: [{ ...dias[1], lugar: long }] })).dias[0].lugar, long);
+});
+
+test('Maps usa una sola dirección saneada como parámetro en un origen fijo', () => {
+  assert.equal(mapsHref('  Praça Ｉnventada 3 & 4 / ala B  '),
+    'https://www.google.com/maps/search/?api=1&query=Pra%C3%A7a%20Inventada%203%20%26%204%20%2F%20ala%20B');
+  for (const bad of [null, {}, ' ', '28042', 'https://example.test', 'www.example.test', 'javascript:alert(1)', '//example.test',
+    'Rua Inexistente 2?query=otra', 'Rua Inexistente %2F', 'Rua Inexistente\u202e', 'Rua Inexistente\n2',
+    '<b>Rua</b>', 'Calle ' + 'x'.repeat(155), 'ﷺ'.repeat(12), 'Calle de Ejemplo · Reserva X12345']) {
+    assert.equal(mapsHref(bad), null);
+  }
+  const [{ lugar }] = selectLisboa(payload({ dias: [{ ...dias[1], lugar: {
+    nombre: 'Lugar de ejemplo', direccion: 'https://example.test', descripcion: 'Reserva X12345'
+  } }] })).dias;
+  assert.deepEqual(lugar, [{ nombre: 'Lugar de ejemplo', direccion: null, descripcion: null }]);
+});
+
+test('las horas de reservas se mezclan por hora local y la reserva sin hora va detrás', () => {
+  const entries = [{ nombre: 'Sin hora', hora: null }, { nombre: 'Entrada', hora: '09:45' },
+    { nombre: 'Aviso', hora: '10:15', zona: 'hora de Madrid' }];
+  assert.deepEqual(sortSchedule('2032-04-05', entries).map(x => x.nombre), ['Aviso', 'Entrada', 'Sin hora']);
+  assert.equal(entries[0].nombre, 'Sin hora');
 });

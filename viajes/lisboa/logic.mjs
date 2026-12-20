@@ -5,6 +5,7 @@ const kinds = new Map([
   ['llegada', 'Llegada'], ['centro', 'Centro'], ['belem', 'Belém'], ['vuelta', 'Vuelta']
 ]);
 const zones = new Map([['lisboa', 'hora de Lisboa'], ['madrid', 'hora de Madrid']]);
+const visits = new Map([['comida', 'Comida'], ['entrada', 'Entradas']]);
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const list = (value, limit) => Array.isArray(value) ? value.slice(0, limit) : [];
 const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max ? value : null;
@@ -15,9 +16,13 @@ export function validDate(value) {
   return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value ? value : null;
 }
 
-export function effectiveDate(search, now = new Date()) {
+function requestedDate(search) {
   const overrides = new URLSearchParams(search).getAll('fecha');
-  const override = overrides.length === 1 && validDate(overrides[0]);
+  return overrides.length === 1 ? validDate(overrides[0]) : null;
+}
+
+export function effectiveDate(search, now = new Date()) {
+  const override = requestedDate(search);
   if (override) return override;
   const parts = Object.fromEntries(lisbonDay.formatToParts(now).map(({ type, value }) => [type, value]));
   return `${parts.year}-${parts.month}-${parts.day}`;
@@ -40,7 +45,29 @@ function text(value, limit = 100) {
   // No confundir un código de vuelo permitido en texto con una matrícula.
   const suspect = clean.replace(/\b[A-Z0-9]+\b/gu, word => safeTextFlight.test(word) ? 'vuelo' : word).toLocaleLowerCase('es');
   const suspicious = suspect.match(/\b[a-z0-9]{5,}\b/gu)?.some(word => /[a-z]/u.test(word) && /\d/u.test(word));
-  return clean && allowed.test(clean) && ![blocked, reference, amount, plate].some(rule => rule.test(suspect)) && !labelledCode.test(clean) && !suspicious ? clean : null;
+  return clean && clean.length <= limit && allowed.test(clean) && ![blocked, reference, amount, plate].some(rule => rule.test(suspect)) && !labelledCode.test(clean) && !suspicious ? clean : null;
+}
+
+function address(value) {
+  const clean = text(value, 160);
+  return clean && /\p{L}/u.test(clean) && !/[%?]/u.test(clean) ? clean : null;
+}
+
+export function mapsHref(value) {
+  const clean = address(value);
+  return clean ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(clean)}` : null;
+}
+
+function tripDate(value, inicio, fin) {
+  const fecha = validDate(value);
+  return fecha && fecha >= inicio && fecha <= fin ? fecha : null;
+}
+
+function place(value) {
+  const nombre = text(value?.nombre);
+  const descripcion = text(value?.descripcion, 400);
+  const direccion = address(value?.direccion);
+  return nombre || descripcion || direccion ? { nombre, descripcion, direccion } : null;
 }
 
 function schedule(item, actividad = text(item?.actividad, 180)) {
@@ -51,9 +78,9 @@ function schedule(item, actividad = text(item?.actividad, 180)) {
 
 function day(value, inicio, fin) {
   if (!object(value)) return null;
-  const fecha = validDate(value.fecha);
+  const fecha = tripDate(value.fecha, inicio, fin);
   const tipo = kinds.get(value.tipo);
-  if (!fecha || fecha < inicio || fecha > fin || !tipo) return null;
+  if (!fecha || !tipo) return null;
   const legacy = !Array.isArray(value.horarios);
   const horarios = list(value.horarios, 24).map(item => schedule(item)).filter(Boolean);
   const plan = list(typeof value.plan === 'string' ? [value.plan] : value.plan, 24).flatMap(item => {
@@ -63,15 +90,56 @@ function day(value, inicio, fin) {
     if (timed) { horarios.push(timed); return []; }
     return [actividad];
   });
-  if (horarios.length > 1) {
-    const offset = madridDifference(fecha) * 60;
-    const lisbonMinutes = ({ hora, zona }) => {
-      const [h, m] = hora.split(':').map(Number);
-      return h * 60 + m - (zona ? offset : 0);
-    };
-    horarios.sort((a, b) => lisbonMinutes(a) - lisbonMinutes(b));
-  }
-  return { fecha, tipo, plan, horarios, tiempo: text(value.tiempo, 180), lugar: text(value.lugar, 180), manana: text(value.manana, 180) };
+  const lugar = typeof value.lugar === 'string' ? text(value.lugar, 400) :
+    list(object(value.lugar) ? [value.lugar] : value.lugar, 12).map(place).filter(Boolean);
+  return { fecha, tipo, plan, horarios: sortSchedule(fecha, horarios), tiempo: text(value.tiempo, 400),
+    lugar: Array.isArray(lugar) && !lugar.length ? null : lugar, manana: text(value.manana, 400) };
+}
+
+export function sortSchedule(fecha, entries) {
+  if (entries.length < 2) return entries;
+  const offset = madridDifference(fecha) * 60;
+  const lisbonMinutes = ({ hora, zona }) => {
+    if (!hora) return Infinity;
+    const [h, m] = hora.split(':').map(Number);
+    return h * 60 + m - (zona ? offset : 0);
+  };
+  return [...entries].sort((a, b) => lisbonMinutes(a) - lisbonMinutes(b));
+}
+
+function visit(value, inicio, fin) {
+  const tipo = visits.get(value?.tipo);
+  const nombre = text(value?.nombre);
+  const fecha = tripDate(value?.fecha, inicio, fin);
+  if (!tipo || !nombre || (value.fecha != null && !fecha)) return null;
+  const hora = time(value.hora), hasta = time(value.hasta);
+  return { tipo, nombre, direccion: address(value.direccion), fecha, hora, hasta: hora && hasta > hora ? hasta : null };
+}
+
+function hotelDetails(value, inicio, fin) {
+  if (!object(value)) return null;
+  const nombre = text(value.nombre), direccion = address(value.direccion);
+  const noches = integer(value.noches, 1, 366);
+  const entrada = tripDate(value.fecha_entrada, inicio, fin), salida = tripDate(value.fecha_salida, inicio, fin);
+  const horaEntrada = time(value.hora_entrada), horaSalida = time(value.hora_salida);
+  if (entrada && salida && entrada > salida) return null;
+  return nombre || direccion || noches || entrada || salida || horaEntrada || horaSalida ? {
+    nombre, direccion, noches,
+    ...(entrada ? { fecha_entrada: entrada } : {}), ...(salida ? { fecha_salida: salida } : {}),
+    ...(horaEntrada ? { hora_entrada: horaEntrada } : {}), ...(horaSalida ? { hora_salida: horaSalida } : {})
+  } : null;
+}
+
+function parkingDetails(value, inicio, fin) {
+  if (!object(value)) return null;
+  const ubicacion = text(value.ubicacion, 160), direccion = address(value.direccion);
+  const entrega = time(value.entrega), recogida = time(value.recogida);
+  const desde = tripDate(value.fecha_entrega, inicio, fin), hasta = tripDate(value.fecha_recogida, inicio, fin);
+  if (desde && hasta && desde > hasta) return null;
+  return ubicacion || direccion || entrega || recogida || desde || hasta ? {
+    ubicacion, entrega, recogida, ...(direccion ? { direccion } : {}),
+    ...(desde ? { fecha_entrega: desde } : {}), ...(hasta ? { fecha_recogida: hasta } : {})
+  } : null;
 }
 
 function flight(value) {
@@ -140,13 +208,10 @@ function projectLisboa({ source, inicio, fin }) {
     return [normalized];
   }).sort((a, b) => a.fecha.localeCompare(b.fecha));
   const vuelos = list(ficha.vuelos, 12).map(flight).filter(Boolean);
-  const hotel = {
-    nombre: text(ficha.hotel?.nombre), direccion: text(ficha.hotel?.direccion, 160),
-    noches: integer(ficha.hotel?.noches, 1, 366)
-  };
-  const parking = {
-    ubicacion: text(ficha.parking?.ubicacion, 160),
-    entrega: time(ficha.parking?.entrega), recogida: time(ficha.parking?.recogida)
+  const reservas = list(ficha.reservas, 24);
+  const single = (tipo, project) => {
+    const matches = reservas.filter(item => item?.tipo === tipo);
+    return (matches.length === 1 ? project(matches[0], inicio, fin) : null) ?? project(ficha[tipo], inicio, fin);
   };
   const util = {
     diferencia: ficha.util?.diferencia_horaria === true,
@@ -156,7 +221,8 @@ function projectLisboa({ source, inicio, fin }) {
   const present = value => Object.values(value).some(Boolean) ? value : null;
   return {
     inicio, fin, grupo: text(ficha.grupo), personas: integer(ficha.personas, 1, 100),
-    dias, vuelos, hotel: present(hotel), parking: present(parking), util: present(util)
+    dias, vuelos, reservas: reservas.map(item => visit(item, inicio, fin)).filter(Boolean),
+    hotel: single('hotel', hotelDetails), parking: single('parking', parkingDetails), util: present(util)
   };
 }
 
@@ -164,6 +230,14 @@ export function itinerary(trip, fecha) {
   const dentro = fecha >= trip.inicio && fecha <= trip.fin;
   const activo = dentro ? trip.dias.find(day => day.fecha === fecha) ?? null : null;
   return { dentro, activo };
+}
+
+export function selectDay(trip, search, now = new Date()) {
+  const hoy = effectiveDate('', now);
+  const requested = requestedDate(search);
+  const manual = requested ? itinerary(trip, requested).activo : null;
+  const { dentro, activo } = itinerary(trip, hoy);
+  return { hoy, dentro, manual: !!manual, dia: manual ?? activo ?? trip.dias[0] ?? null };
 }
 
 export function madridDifference(fecha) {
