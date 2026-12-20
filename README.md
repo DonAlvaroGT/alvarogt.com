@@ -17,6 +17,12 @@ Pie: «Creado por Álvaro GT y sus minions». En la portada, `nav.home-links` ti
 
 Los datos vivos (menú, reglas, viajes, plantas, festivos) están en **Firestore**, no en este repo. El HTML/JS sí.
 
+## Cómo se usa Casa
+
+- **Un solo Hoy a la vista.** El panel Hoy de Casa muestra la fecha, el estado del cielo (Open-Meteo) y cuatro tarjetas: Día, Tablón, Viaje y Riego. Día abre la agenda de Go en lugar del panel; al tocar Go otra vez desde la agenda se vuelve a Hoy. Tablón lleva a la cola si hay algo por validar; Viaje y Riego abren sus pestañas. Riego no registra un riego.
+- **Casa y Tablón.** El Tablón incrustado puede abrirse con una sesión autorizada de Casa, sin otro inicio de sesión para ver el tablero. Validar o pedir un canje sigue requiriendo que el propio Tablón tenga una sesión de Firebase Auth; poder ver el tablero no garantiza poder hacer esas acciones. El Tablón abierto por separado conserva su pantalla de acceso.
+- **«Regada · nombre».** El acceso rápido de la barra aparece cuando hay una alerta de riego, salvo en la pestaña Viajes, donde se oculta. Registra el riego de la planta prioritaria sin cambiar de pestaña si Plantas ya está listo. Si aún está cargando, el toque no queda en cola: hay que volver a pulsar.
+
 ## Qué no va aquí
 
 Nada de claves, tokens, correos reales ni reglas de Firebase desplegadas. `tablon/firestore.rules` es **plantilla**.
@@ -41,9 +47,6 @@ En Casa, cambia de Go a Tablón tras dejar un momento para la precarga. Entra en
 Casa precarga Go y Tablón en reposo después de cargar la pestaña visible. Al volver a una pestaña abierta, Casa reutiliza el iframe y aplica una entrada de 180 ms si el dispositivo permite animaciones. Los indicadores agrupan actualizaciones por fotograma y Go usa el espacio que le asigna Casa. Las listas de Viajes y Plantas aplazan el pintado de tarjetas fuera de pantalla. Las fotos de Plantas conservan las dimensiones, la carga diferida y la descodificación asíncrona.
 
 Tablón agrupa los repintados de Firestore en uno por fotograma.
-
-- **Casa:** Tablón monta con la sesión de Casa. Validar/canjear solo si el iframe ya tiene Auth. «Regada · nombre» riega esa planta; si Plantas aún no cargó, no riega luego solo.
-- **Hoy en Casa:** fecha (se actualiza al cambiar el día) y cielo Open-Meteo (sol, nubes, lluvia…). El tiempo no espera a Google. Solo **Go** alterna con Hoy; Tablón sigue abriendo la cola. Con Hoy a la vista se precargan Tablón y Go inactivos (el aviso de viaje sale del Go oculto).
 
 Guardias de Pages (Node, `test/pages-guards.test.mjs`, sin red ni secretos):
 
