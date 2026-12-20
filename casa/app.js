@@ -1,5 +1,6 @@
 import { camposPlanta, alertaRiego, plantaPrimeraAlerta, ymdMadrid } from '../plantas/logic.mjs?v=20261215c';
 import { fetchTiempo } from '../go/tiempo.mjs?v=20261215a';
+import { createGoogleLogin } from '../google-login.mjs?v=20261220c';
 
 export const VIEWS = { go: '/go/', tablon: '/tablon/', viajes: '/viajes/', plantas: '/plantas/' };
 export const HOSTS = [
@@ -847,6 +848,7 @@ async function setupGoogle(setStatus, markLogin, wasLogin, clearLogin) {
     };
 
     const enter = async (user) => {
+      setStatus('Comprobando el acceso a Casa…');
       if (await houseAllowed()) {
         casaOk = true;
         clearLogin();
@@ -864,6 +866,32 @@ async function setupGoogle(setStatus, markLogin, wasLogin, clearLogin) {
         auth.signOut(service);
       }
     };
+
+    const gateSignIn = document.querySelector('#gate-sign-in');
+    let redirecting = false;
+    const login = createGoogleLogin({
+      busy: active => { gateSignIn.disabled = active; },
+      start: () => { markLogin(); setStatus('Google · entrando…'); },
+      timeout: () => {
+        redirecting = false;
+        setStatus('Google no ha terminado. Revisa la ventana o vuelve a intentarlo.');
+      },
+      error: err => {
+        redirecting = false;
+        clearLogin();
+        if (!service.currentUser) setStatus('Google · ' + (err?.code || 'error'));
+      }
+    });
+    window.addEventListener('pageshow', event => {
+      if (!event.persisted || !redirecting) return;
+      // Atrás desde Google puede restaurar una página con la promesa del redirect pendiente.
+      redirecting = false;
+      login.reset();
+      if (!service.currentUser) {
+        clearLogin();
+        setStatus('No se ha completado la entrada con Google. Puedes volver a intentarlo.');
+      }
+    });
 
     let expireTimer = 0;
     auth.onAuthStateChanged(service, (user) => {
@@ -886,6 +914,8 @@ async function setupGoogle(setStatus, markLogin, wasLogin, clearLogin) {
         showGate('Sin sesión');
         return;
       }
+      redirecting = false;
+      login.reset();
       hideExpiredOverlay();
       void enter(user);
     });
@@ -894,30 +924,20 @@ async function setupGoogle(setStatus, markLogin, wasLogin, clearLogin) {
       setStatus('Google · ' + ((e && e.code) || 'error'));
     }
 
-    const login = async () => {
+    const openGoogle = () => void login.run(async isCurrent => {
+      provider.setCustomParameters(googleParams());
       try {
-        markLogin();
-        setStatus('Google · entrando…');
-        provider.setCustomParameters(googleParams());
         await auth.signInWithPopup(service, provider);
       } catch (e) {
-        const code = e && e.code;
-        if (shouldRedirect(code)) {
-          try {
-            provider.setCustomParameters(googleParams());
-            await auth.signInWithRedirect(service, provider);
-            return;
-          } catch (redirectErr) {
-            setStatus('Google · ' + (redirectErr.code || 'error'));
-            return;
-          }
-        }
-        setStatus('Google · ' + (code || 'error'));
+        if (!isCurrent()) return;
+        if (!shouldRedirect(e?.code)) throw e;
+        redirecting = true;
+        await auth.signInWithRedirect(service, provider);
       }
-    };
+    });
 
-    document.querySelector('#gate-sign-in')?.addEventListener('click', login);
-    document.querySelector('#session-overlay')?.addEventListener('click', login);
+    gateSignIn.addEventListener('click', openGoogle);
+    document.querySelector('#session-overlay')?.addEventListener('click', openGoogle);
   } catch {
     setStatus('Acceso · configuración no disponible');
     showGate();

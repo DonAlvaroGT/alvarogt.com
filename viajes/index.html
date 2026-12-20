@@ -182,7 +182,7 @@
         <div class="access">
           <div class="access-row">
             <span id="google-status" class="access-status">Acceso · comprobando</span>
-            <button id="google-sign-in" class="demo" type="button">Entrar</button>
+            <button id="google-sign-in" class="demo" type="button" disabled>Entrar</button>
             <button id="google-sign-out" class="demo" type="button" hidden>Salir</button>
           </div>
           <button id="viajes-admin" class="demo" type="button" hidden>Admin</button>
@@ -202,13 +202,15 @@
       <p class="eyebrow">Casa · Viajes</p>
       <h2>Entra con Google</h2>
       <p>Horas locales. Sin localizadores ni precios.</p>
-      <button id="gate-sign-in" class="demo" type="button">Continuar con Google</button>
+      <p id="gate-status" role="status">Acceso · comprobando</p>
+      <button id="gate-sign-in" class="demo" type="button" disabled>Continuar con Google</button>
     </div>
   </section>
 
   <div id="app" hidden>
     <main class="wrap">
       <div id="local-banner" class="banner" hidden></div>
+      <p id="lisboa-access" hidden><a class="demo" id="lisboa-link">Abrir ficha de Lisboa →</a></p>
       <section class="clocks" id="clocks" aria-label="Hora y tiempo"></section>
       <section class="days" id="days" aria-live="polite"></section>
       <section class="months" id="month-view" aria-label="Calendario"></section>
@@ -260,7 +262,8 @@ import {
   tripChrono as tripChronoFn,
   tripsCovering as tripsCoveringFn,
 } from './logic.mjs?v=20261129a';
-import { identifyLisboa, lisboaCardHref } from './lisboa/logic.mjs?v=20261220b';
+import { identifyLisboaTrip, lisboaCardHref } from './lisboa/logic.mjs?v=20261220c';
+import { createGoogleLogin } from '/google-login.mjs?v=20261220c';
 const embedded = (() => { try { return window.parent !== window && window.parent.location.origin === location.origin; } catch { return false; } })();
 if (embedded) document.documentElement.classList.add('embedded');
 const prod = ['alvarogt.com', 'www.alvarogt.com'].includes(location.hostname);
@@ -937,9 +940,12 @@ async function casaDoc(id) {
 async function startApp() {
   if (started) return;
   started = true;
+  const generation = accessGeneration;
   const payload = parseViajesFn(await casaDoc('viajes'));
-  lisboaSource = identifyLisboa(payload).source ?? null;
-  data = mergeViajes(payload, await loadViajesCasa());
+  const casaData = await loadViajesCasa();
+  if (generation !== accessGeneration) return;
+  data = mergeViajes(payload, casaData);
+  syncLisboaLink(payload);
   syncAdminButton();
   quienFiltro = readQuienFiltro();
   syncQuienFiltro();
@@ -956,13 +962,26 @@ async function startApp() {
 }
 
 const status = document.querySelector('#google-status');
+const gateStatus = document.querySelector('#gate-status');
+const gateSignIn = document.querySelector('#gate-sign-in');
 const signIn = document.querySelector('#google-sign-in');
 const signOut = document.querySelector('#google-sign-out');
-const setStatus = text => { status.textContent = text; };
+const setStatus = text => { status.textContent = text; gateStatus.textContent = text; };
+let accessGeneration = 0;
+function syncLisboaLink(shared) {
+  lisboaSource = identifyLisboaTrip(shared).source ?? null;
+  const href = data?.viajes.includes(lisboaSource) ? lisboaCardHref(lisboaSource, lisboaSource) : null;
+  const link = document.querySelector('#lisboa-link');
+  if (href) link.href = href;
+  else link.removeAttribute('href');
+  document.querySelector('#lisboa-access').hidden = !href;
+}
 const showGate = () => {
+  accessGeneration++;
   document.body.classList.remove('in-session');
   document.querySelector('#gate').hidden = false;
   document.querySelector('#app').hidden = true;
+  syncLisboaLink(null);
   started = false;
   casaAdmin = false;
   casaLoaded = false;
@@ -995,9 +1014,12 @@ async function callManageViajesCasa(body) {
   return json.result || json;
 }
 async function reloadViajes() {
+  const generation = accessGeneration;
   const payload = parseViajesFn(await casaDoc('viajes'));
-  lisboaSource = identifyLisboa(payload).source ?? null;
-  data = mergeViajes(payload, await loadViajesCasa());
+  const casaData = await loadViajesCasa();
+  if (generation !== accessGeneration) return;
+  data = mergeViajes(payload, casaData);
+  syncLisboaLink(payload);
   syncAdminButton();
   syncQuienFiltro();
   renderMonths();
@@ -1065,6 +1087,7 @@ async function setupGoogle() {
       try { await firestore.getDoc(firestore.doc(db, 'casa_json', 'viajes')); return true; } catch { return false; }
     };
     const enter = async user => {
+      setStatus('Comprobando el acceso a Viajes…');
       if (!(await viajesAllowed())) {
         auth.signOut(service);
         setStatus('Cuenta no autorizada');
@@ -1075,6 +1098,7 @@ async function setupGoogle() {
         const tokenResult = await user.getIdTokenResult(true);
         claimsCasa = tokenResult.claims.casa === true;
       } catch { claimsCasa = false; }
+      if (user !== service.currentUser) return;
       setStatus(user.displayName || user.email);
       signIn.hidden = true;
       signOut.hidden = embedded;
@@ -1092,6 +1116,12 @@ async function setupGoogle() {
       startApp().catch(failLoad);
       return true;
     };
+    const login = createGoogleLogin({
+      busy: active => { gateSignIn.disabled = signIn.disabled = active; },
+      start: () => setStatus('Google · entrando…'),
+      timeout: () => setStatus('Google no ha terminado. Revisa la ventana o vuelve a intentarlo.'),
+      error: () => { if (!service.currentUser && !enterFromParent()) setStatus('No se ha podido iniciar sesión con Google.'); }
+    });
     auth.onAuthStateChanged(service, user => {
       if (!user) {
         if (enterFromParent()) return;
@@ -1099,22 +1129,15 @@ async function setupGoogle() {
         showGate();
         return;
       }
+      login.reset();
       void enter(user);
     });
     if (auth.authStateReady) await auth.authStateReady(service);
     if (!service.currentUser) enterFromParent();
-    const login = async () => {
-      try {
-        setStatus('Google · entrando…');
-        await auth.signInWithPopup(service, provider);
-      } catch (e) {
-        const code = e && e.code;
-        if (enterFromParent()) return;
-        setStatus('Google · ' + (code || 'error'));
-      }
-    };
-    signIn.addEventListener('click', login);
-    document.querySelector('#gate-sign-in').addEventListener('click', login);
+    gateSignIn.disabled = signIn.disabled = false;
+    const openGoogle = () => { if (!enterFromParent()) void login.run(() => auth.signInWithPopup(service, provider)); };
+    signIn.addEventListener('click', openGoogle);
+    gateSignIn.addEventListener('click', openGoogle);
     signOut.addEventListener('click', () => auth.signOut(service));
   } catch (e) {
     if (parentOk()) { startApp().catch(failLoad); return; }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { effectiveDate, identifyLisboa, itinerary, lisboaCardHref, madridDifference, readLisboaDocument, selectLisboa, validDate } from './logic.mjs';
+import { effectiveDate, identifyLisboaTrip, itinerary, lisboaCardHref, madridDifference, readLisboaDocument, selectLisboa, validDate } from './logic.mjs';
 import { mergeViajes } from '../logic.mjs';
 
 const payload = ficha => ({ schema_version: 1, viajes: [
@@ -44,18 +44,26 @@ test('identidad exacta, única y compatible con el cuerpo compartido', () => {
   assert.equal(selectLisboa(payload(null)), null);
 });
 
-test('enlace local solo en la tarjeta de la ficha compatible del documento compartido', () => {
+test('enlace local solo para el viaje identificado en el documento compartido, con o sin ficha', () => {
   const shared = payload({ dias });
   const privateDoc = payload({ dias });
   const [other, lisboa] = shared.viajes;
   other.titulo = 'Lisboa';
   lisboa.detalle = 'https://example.test/no-usar';
-  const source = identifyLisboa(shared).source;
+  const source = identifyLisboaTrip(shared).source;
   assert.deepEqual(mergeViajes(shared, privateDoc).viajes.map(card => lisboaCardHref(source, card)), [null, '/viajes/lisboa/']);
   assert.equal(lisboaCardHref(source, privateDoc.viajes[1]), null);
-  for (const bad of [payload(null), payload([]), { ...shared, viajes: [lisboa, lisboa] }]) {
-    assert.equal(lisboaCardHref(identifyLisboa(bad).source, lisboa), null);
+  for (const ficha of [undefined, null, [], {}]) {
+    const body = payload(ficha);
+    assert.equal(lisboaCardHref(identifyLisboaTrip(body).source, body.viajes[1]), '/viajes/lisboa/');
   }
+  for (const bad of [{ ...shared, viajes: [lisboa, lisboa] }, { ...shared, viajes: [other] },
+    { ...shared, viajes: [{ ...lisboa, fin: '2032-04-31' }] }, { ...shared, schema_version: 2 }]) {
+    assert.equal(identifyLisboaTrip(bad).source, undefined);
+  }
+  const sharedWithoutLisboa = { ...shared, viajes: [other] };
+  assert.ok(mergeViajes(sharedWithoutLisboa, privateDoc).viajes.every(card =>
+    lisboaCardHref(identifyLisboaTrip(sharedWithoutLisboa).source, card) === null));
 });
 
 test('lectura: distingue sesión, rechazo, documento ausente, ficha ausente y ficha incompatible', () => {

@@ -69,7 +69,8 @@ class ViajesEmbeddedTests(unittest.TestCase):
         start = HTML.index("async function startApp()")
         end = HTML.index("}", start)
         body = HTML[start:end]
-        self.assertIn("data = mergeViajes(payload, await loadViajesCasa())", body)
+        self.assertIn("const casaData = await loadViajesCasa()", body)
+        self.assertIn("data = mergeViajes(payload, casaData)", body)
         self.assertIn("renderMonths();", body)
         self.assertLess(body.index("data = mergeViajes"), body.index("renderMonths();"))
 
@@ -129,7 +130,14 @@ class ViajesEmbeddedTests(unittest.TestCase):
         end = HTML.index("}", start)
         body = HTML[start:end]
         self.assertIn("await casaDoc('viajes')", body)
-        self.assertIn("mergeViajes(payload, await loadViajesCasa())", body)
+        self.assertIn("mergeViajes(payload, casaData)", body)
+        self.assertLess(body.index("if (generation !== accessGeneration) return;"), body.index("syncLisboaLink(payload)"))
+
+    def test_lisboa_access_is_in_authenticated_view_and_not_in_the_gate(self):
+        self.assertIn('<p id="gate-status" role="status">', HTML)
+        self.assertLess(HTML.index('<div id="app" hidden>'), HTML.index('<p id="lisboa-access" hidden>'))
+        self.assertIn("identifyLisboaTrip(shared)", HTML)
+        self.assertIn("syncLisboaLink(null)", HTML)
 
     def test_resumen_cronologico_y_marca_casa(self):
         self.assertIn("function tripChrono", HTML)
