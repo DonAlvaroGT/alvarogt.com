@@ -86,13 +86,43 @@ function flight(value) {
   return codigo && salida && llegada ? { codigo, salida, llegada } : null;
 }
 
-export function selectLisboa(payload) {
-  if (payload?.schema_version !== 1 || !Array.isArray(payload.viajes)) return null;
+export function identifyLisboa(payload) {
+  if (payload?.schema_version !== 1 || !Array.isArray(payload.viajes)) return { kind: 'incompatible' };
   const matches = payload.viajes.filter(trip => trip?.id === 'lisboa');
-  if (matches.length !== 1) return null;
-  const [{ inicio: from, fin: to, ficha_lisboa: ficha }] = matches;
+  if (!matches.length) return { kind: 'missing' };
+  if (matches.length !== 1) return { kind: 'incompatible' };
+  const [source] = matches;
+  const { inicio: from, fin: to, ficha_lisboa: ficha } = source;
+  if (ficha == null) return { kind: 'missing' };
   const inicio = validDate(from), fin = validDate(to);
-  if (!inicio || !fin || inicio > fin || !object(ficha)) return null;
+  if (!inicio || !fin || inicio > fin || !object(ficha)) return { kind: 'incompatible' };
+  return { kind: 'ready', source, inicio, fin };
+}
+
+export function lisboaCardHref(source, card) {
+  return source && source === card ? '/viajes/lisboa/' : null;
+}
+
+export function readLisboaDocument(status, document) {
+  if (status === 401) return { kind: 'session' };
+  if (status === 403) return { kind: 'denied' };
+  if (status === 404) return { kind: 'document' };
+  if (status !== 200) return { kind: 'read' };
+  const body = document?.fields?.body?.stringValue;
+  if (typeof body !== 'string') return { kind: 'incompatible' };
+  let payload;
+  try { payload = JSON.parse(body); } catch { return { kind: 'incompatible' }; }
+  const result = identifyLisboa(payload);
+  return result.kind === 'ready' ? { kind: 'ready', data: projectLisboa(result) } : result;
+}
+
+export function selectLisboa(payload) {
+  const result = identifyLisboa(payload);
+  return result.kind === 'ready' ? projectLisboa(result) : null;
+}
+
+function projectLisboa({ source, inicio, fin }) {
+  const ficha = source.ficha_lisboa;
   const seen = new Set();
   const dias = list(ficha.dias, 31).flatMap(entry => {
     const normalized = day(entry, inicio, fin);

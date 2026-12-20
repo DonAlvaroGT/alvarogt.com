@@ -1,4 +1,4 @@
-import { effectiveDate, itinerary, madridDifference, selectLisboa } from './logic.mjs?v=20261220a';
+import { effectiveDate, itinerary, madridDifference, readLisboaDocument } from './logic.mjs?v=20261220b';
 
 const $ = selector => document.querySelector(selector);
 const gate = $('#gate'), app = $('#app'), status = $('#status');
@@ -19,16 +19,24 @@ async function parentIdToken() {
 
 const currentSession = () => parentOk() ? casaSession : googleUser;
 
+const readMessages = {
+  session: 'No se ha podido validar la sesión de Google.',
+  denied: 'Firestore ha denegado la lectura con esta cuenta.',
+  document: 'No se encuentra el documento de Viajes.',
+  missing: 'No hay ficha de Lisboa en Viajes.',
+  incompatible: 'Los datos de la ficha de Lisboa tienen un formato incompatible.',
+  read: 'No se ha podido leer la ficha de Lisboa.'
+};
+
 async function readTrip(session, signal) {
-  const token = session === casaSession ? await parentIdToken() : await session.getIdToken();
-  if (!token || signal.aborted) throw new Error('session');
+  let token;
+  try { token = session === casaSession ? await parentIdToken() : await session.getIdToken(); }
+  catch { return { kind: 'session' }; }
+  if (!token || signal.aborted) return { kind: 'session' };
   const url = `https://firestore.googleapis.com/v1/projects/${project}/databases/(default)/documents/casa_json/viajes`;
   // La regla viajesReader() de Firestore aplica al ID token; no hay copia pública ni caché de ficha.
   const response = await fetch(url, { signal, cache: 'no-store', credentials: 'omit', headers: { Authorization: `Bearer ${token}` } });
-  if (!response.ok) throw new Error('read');
-  const body = (await response.json())?.fields?.body?.stringValue;
-  if (typeof body !== 'string') throw new Error('body');
-  return selectLisboa(JSON.parse(body));
+  return readLisboaDocument(response.status, response.ok ? await response.json().catch(() => null) : null);
 }
 
 const dateFormat = new Intl.DateTimeFormat('es-ES', { timeZone: 'UTC', day: 'numeric', month: 'short' });
@@ -204,16 +212,16 @@ async function syncSession(force = false) {
     const result = await readTrip(session, request.signal);
     if (request.signal.aborted || session !== currentSession()) return;
     pending = null;
-    if (!result) { showGate('La ficha de Lisboa no está disponible.'); return; }
-    render(result, effectiveDate(location.search));
-    trip = result;
+    if (result.kind !== 'ready') { showGate(readMessages[result.kind]); return; }
+    render(result.data, effectiveDate(location.search));
+    trip = result.data;
     app.hidden = false;
     gate.hidden = true;
     signOut.hidden = session === casaSession;
   } catch {
     if (request.signal.aborted || session !== currentSession()) return;
     pending = null;
-    showGate('No se ha podido abrir la ficha con esta sesión.');
+    showGate(readMessages.read);
   }
 }
 
@@ -229,9 +237,9 @@ async function setup() {
       import('https://www.gstatic.com/firebasejs/12.1.0/firebase-app.js'),
       import('https://www.gstatic.com/firebasejs/12.1.0/firebase-auth.js')
     ]);
-    const service = auth.initializeAuth(initializeApp(config), {
-      persistence: auth.browserLocalPersistence, popupRedirectResolver: auth.browserPopupRedirectResolver
-    });
+    // Igual que Viajes y Casa: restaura también IndexedDB antes de fijar la persistencia local.
+    const service = auth.getAuth(initializeApp(config));
+    await auth.setPersistence(service, auth.browserLocalPersistence);
     const provider = new auth.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     google = { login: () => auth.signInWithPopup(service, provider), logout: () => auth.signOut(service) };
