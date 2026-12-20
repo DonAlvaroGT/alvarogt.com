@@ -260,6 +260,7 @@ import {
   tripChrono as tripChronoFn,
   tripsCovering as tripsCoveringFn,
 } from './logic.mjs?v=20261129a';
+import { identifyLisboa, lisboaCardHref } from './lisboa/logic.mjs?v=20261220b';
 const embedded = (() => { try { return window.parent !== window && window.parent.location.origin === location.origin; } catch { return false; } })();
 if (embedded) document.documentElement.classList.add('embedded');
 const prod = ['alvarogt.com', 'www.alvarogt.com'].includes(location.hostname);
@@ -475,6 +476,7 @@ function flightCard(v) {
 }
 
 let data = null;
+let lisboaSource = null;
 let started = false;
 let monthOffset = 0;
 const QUIEN_LS = 'viajes.quien';
@@ -647,6 +649,7 @@ async function renderTrips() {
       + ' – ' +
       new Intl.DateTimeFormat('es-ES', {day:'numeric', month:'short', timeZone: casa}).format(new Date(v.fin + 'T12:00:00Z'));
     const casaMark = esPrivado(v) ? ' <span class="solo-casa">solo casa</span>' : '';
+    const lisboaHref = lisboaCardHref(lisboaSource, v);
     const adminBtns = (casaAdmin && esPrivado(v))
       ? `<div class="trip-admin"><button type="button" class="demo" data-edit-viaje="${esc(v.id)}">Editar</button></div>`
       : '';
@@ -656,7 +659,7 @@ async function renderTrips() {
         <h3>${esc(v.titulo)}${casaMark}</h3>
         <p class="meta">${esc(v.quien)}</p>
         <p class="meta">${esc(cities)}</p>
-        ${v.detalle ? `<p class="meta"><a href="${esc(v.detalle)}">Abrir detalle →</a></p>` : ''}
+        ${lisboaHref ? `<p class="meta"><a href="${lisboaHref}">Abrir ficha de Lisboa →</a></p>` : v.detalle ? `<p class="meta"><a href="${esc(v.detalle)}">Abrir detalle →</a></p>` : ''}
         ${adminBtns}
       </div>
       <div>
@@ -935,6 +938,7 @@ async function startApp() {
   if (started) return;
   started = true;
   const payload = parseViajesFn(await casaDoc('viajes'));
+  lisboaSource = identifyLisboa(payload).source ?? null;
   data = mergeViajes(payload, await loadViajesCasa());
   syncAdminButton();
   quienFiltro = readQuienFiltro();
@@ -992,6 +996,7 @@ async function callManageViajesCasa(body) {
 }
 async function reloadViajes() {
   const payload = parseViajesFn(await casaDoc('viajes'));
+  lisboaSource = identifyLisboa(payload).source ?? null;
   data = mergeViajes(payload, await loadViajesCasa());
   syncAdminButton();
   syncQuienFiltro();

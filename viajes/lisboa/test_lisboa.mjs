@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { effectiveDate, itinerary, madridDifference, selectLisboa, validDate } from './logic.mjs';
+import { effectiveDate, identifyLisboa, itinerary, lisboaCardHref, madridDifference, readLisboaDocument, selectLisboa, validDate } from './logic.mjs';
+import { mergeViajes } from '../logic.mjs';
 
 const payload = ficha => ({ schema_version: 1, viajes: [
   { id: 'otro', inicio: '2032-04-04', fin: '2032-04-06' },
@@ -41,6 +42,35 @@ test('identidad exacta, única y compatible con el cuerpo compartido', () => {
   assert.equal(selectLisboa({ ...body, viajes: [...body.viajes, body.viajes[1]] }), null);
   assert.equal(selectLisboa({ ...body, viajes: [{ ...body.viajes[1], id: 'lisboa-otra' }] }), null);
   assert.equal(selectLisboa(payload(null)), null);
+});
+
+test('enlace local solo en la tarjeta de la ficha compatible del documento compartido', () => {
+  const shared = payload({ dias });
+  const privateDoc = payload({ dias });
+  const [other, lisboa] = shared.viajes;
+  other.titulo = 'Lisboa';
+  lisboa.detalle = 'https://example.test/no-usar';
+  const source = identifyLisboa(shared).source;
+  assert.deepEqual(mergeViajes(shared, privateDoc).viajes.map(card => lisboaCardHref(source, card)), [null, '/viajes/lisboa/']);
+  assert.equal(lisboaCardHref(source, privateDoc.viajes[1]), null);
+  for (const bad of [payload(null), payload([]), { ...shared, viajes: [lisboa, lisboa] }]) {
+    assert.equal(lisboaCardHref(identifyLisboa(bad).source, lisboa), null);
+  }
+});
+
+test('lectura: distingue sesión, rechazo, documento ausente, ficha ausente y ficha incompatible', () => {
+  const firestore = stringValue => ({ fields: { body: { stringValue } } });
+  const read = body => readLisboaDocument(200, firestore(JSON.stringify(body)));
+  for (const [status, kind] of [[401, 'session'], [403, 'denied'], [404, 'document'], [503, 'read']]) {
+    assert.deepEqual(readLisboaDocument(status, null), { kind });
+  }
+  assert.deepEqual(readLisboaDocument(200, {}), { kind: 'incompatible' });
+  assert.deepEqual(readLisboaDocument(200, firestore('{')), { kind: 'incompatible' });
+  assert.deepEqual(read({ schema_version: 2, viajes: [] }), { kind: 'incompatible' });
+  assert.deepEqual(read({ schema_version: 1, viajes: [] }), { kind: 'missing' });
+  assert.deepEqual(read(payload(null)), { kind: 'missing' });
+  assert.deepEqual(read(payload([])), { kind: 'incompatible' });
+  assert.deepEqual(read(payload({ dias })), { kind: 'ready', data: selectLisboa(payload({ dias })) });
 });
 
 test('elige el día activo sin alterar el itinerario completo; incluye los límites', () => {
