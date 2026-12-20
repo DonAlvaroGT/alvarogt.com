@@ -86,21 +86,30 @@ function flight(value) {
   return codigo && salida && llegada ? { codigo, salida, llegada } : null;
 }
 
-export function identifyLisboa(payload) {
+export const LISBOA_HREF = '/viajes/lisboa/';
+
+export function identifyLisboaTrip(payload) {
   if (payload?.schema_version !== 1 || !Array.isArray(payload.viajes)) return { kind: 'incompatible' };
   const matches = payload.viajes.filter(trip => trip?.id === 'lisboa');
   if (!matches.length) return { kind: 'missing' };
   if (matches.length !== 1) return { kind: 'incompatible' };
   const [source] = matches;
-  const { inicio: from, fin: to, ficha_lisboa: ficha } = source;
-  if (ficha == null) return { kind: 'missing' };
+  const { inicio: from, fin: to } = source;
   const inicio = validDate(from), fin = validDate(to);
-  if (!inicio || !fin || inicio > fin || !object(ficha)) return { kind: 'incompatible' };
+  if (!inicio || !fin || inicio > fin) return { kind: 'incompatible' };
   return { kind: 'ready', source, inicio, fin };
 }
 
+export function identifyLisboa(payload) {
+  const match = identifyLisboaTrip(payload);
+  if (match.kind !== 'ready') return match;
+  const ficha = match.source.ficha_lisboa;
+  if (ficha == null) return { kind: 'missing' };
+  return object(ficha) ? match : { kind: 'incompatible' };
+}
+
 export function lisboaCardHref(source, card) {
-  return source && source === card ? '/viajes/lisboa/' : null;
+  return source && source === card ? LISBOA_HREF : null;
 }
 
 export function readLisboaDocument(status, document) {

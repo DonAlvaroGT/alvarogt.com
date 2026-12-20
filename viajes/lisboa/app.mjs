@@ -1,11 +1,18 @@
-import { effectiveDate, itinerary, madridDifference, readLisboaDocument } from './logic.mjs?v=20261220b';
+import { effectiveDate, itinerary, madridDifference, readLisboaDocument } from './logic.mjs?v=20261220c';
+import { createGoogleLogin } from '../../google-login.mjs?v=20261220c';
 
 const $ = selector => document.querySelector(selector);
 const gate = $('#gate'), app = $('#app'), status = $('#status');
 const signIn = $('#sign-in'), signOut = $('#sign-out'), retry = $('#retry');
 const embedded = window.parent !== window;
 const casaSession = Symbol('Casa');
-let project, google, googleUser = null, selectedSession, pending, trip;
+let project, google, googleUser = null, selectedSession, pending;
+const login = createGoogleLogin({
+  busy: active => { signIn.disabled = active || !google || !!pending; },
+  start: () => { status.textContent = 'Google · entrando…'; },
+  timeout: () => { if (!currentSession()) showGate('Google no ha terminado. Revisa la ventana o vuelve a intentarlo.'); },
+  error: () => { if (!currentSession()) showGate('No se ha podido iniciar sesión con Google.'); }
+});
 
 function parentOk() {
   try { return embedded && window.parent.location.origin === location.origin && !!window.parent.__casaAuth?.ok?.(); }
@@ -23,7 +30,7 @@ const readMessages = {
   session: 'No se ha podido validar la sesión de Google.',
   denied: 'Firestore ha denegado la lectura con esta cuenta.',
   document: 'No se encuentra el documento de Viajes.',
-  missing: 'No hay ficha de Lisboa en Viajes.',
+  missing: 'La ficha de Lisboa aún no está disponible en Viajes.',
   incompatible: 'Los datos de la ficha de Lisboa tienen un formato incompatible.',
   read: 'No se ha podido leer la ficha de Lisboa.'
 };
@@ -185,7 +192,6 @@ function render(data, fecha) {
 function showGate(message) {
   app.hidden = true;
   app.replaceChildren();
-  trip = null;
   gate.hidden = false;
   status.textContent = message;
   signOut.hidden = !googleUser || parentOk();
@@ -205,6 +211,7 @@ async function syncSession(force = false) {
     showGate(google ? 'Sin sesión' : 'Acceso · Google no disponible');
     return;
   }
+  login.reset();
   const request = new AbortController();
   pending = request;
   showGate('Cargando la ficha…');
@@ -214,7 +221,6 @@ async function syncSession(force = false) {
     pending = null;
     if (result.kind !== 'ready') { showGate(readMessages[result.kind]); return; }
     render(result.data, effectiveDate(location.search));
-    trip = result.data;
     app.hidden = false;
     gate.hidden = true;
     signOut.hidden = session === casaSession;
@@ -253,13 +259,8 @@ async function setup() {
   }
 }
 
-signIn.addEventListener('click', async () => {
-  if (!google) return;
-  signIn.disabled = true;
-  status.textContent = 'Google · entrando…';
-  try { await google.login(); }
-  catch { if (!trip && !pending) showGate('No se ha podido iniciar sesión con Google.'); }
-  finally { if (!pending) signIn.disabled = false; }
+signIn.addEventListener('click', () => {
+  if (google && !pending) void login.run(google.login);
 });
 signOut.addEventListener('click', async () => {
   if (!google) return;
