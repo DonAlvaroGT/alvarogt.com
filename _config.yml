@@ -55,6 +55,7 @@ exclude:
   - casa/test_casa.mjs
   - viajes/test_viajes.py
   - viajes/test_viajes.mjs
+  - viajes/lisboa/test_lisboa.mjs
   - viajes/split_viajes.py
   - viajes/README.md
   - testdata

@@ -1,0 +1,266 @@
+import { effectiveDate, itinerary, madridDifference, selectLisboa } from './logic.mjs?v=20261220a';
+
+const $ = selector => document.querySelector(selector);
+const gate = $('#gate'), app = $('#app'), status = $('#status');
+const signIn = $('#sign-in'), signOut = $('#sign-out'), retry = $('#retry');
+const embedded = window.parent !== window;
+const casaSession = Symbol('Casa');
+let project, google, googleUser = null, selectedSession, pending, trip;
+
+function parentOk() {
+  try { return embedded && window.parent.location.origin === location.origin && !!window.parent.__casaAuth?.ok?.(); }
+  catch { return false; }
+}
+
+async function parentIdToken() {
+  try { return parentOk() ? await window.parent.__casaAuth?.idToken?.() : null; }
+  catch { return null; }
+}
+
+const currentSession = () => parentOk() ? casaSession : googleUser;
+
+async function readTrip(session, signal) {
+  const token = session === casaSession ? await parentIdToken() : await session.getIdToken();
+  if (!token || signal.aborted) throw new Error('session');
+  const url = `https://firestore.googleapis.com/v1/projects/${project}/databases/(default)/documents/casa_json/viajes`;
+  // La regla viajesReader() de Firestore aplica al ID token; no hay copia pública ni caché de ficha.
+  const response = await fetch(url, { signal, cache: 'no-store', credentials: 'omit', headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) throw new Error('read');
+  const body = (await response.json())?.fields?.body?.stringValue;
+  if (typeof body !== 'string') throw new Error('body');
+  return selectLisboa(JSON.parse(body));
+}
+
+const dateFormat = new Intl.DateTimeFormat('es-ES', { timeZone: 'UTC', day: 'numeric', month: 'short' });
+const dateOf = iso => new Date(`${iso}T00:00:00Z`);
+const dateLabel = iso => dateFormat.format(dateOf(iso));
+const el = (tag, content, className) => {
+  const node = document.createElement(tag);
+  if (content !== undefined && content !== null) node.textContent = content;
+  if (className) node.className = className;
+  return node;
+};
+function timeEl(value, label = value) {
+  const node = el('time', label);
+  node.dateTime = value;
+  return node;
+}
+function daySection(card, title, field, content) {
+  const section = el('section', null, 'day-section');
+  section.dataset.field = field;
+  section.append(el('h3', title), content);
+  card.append(section);
+}
+function daySections(card, day, hotel) {
+  if (day?.plan.length || hotel) {
+    const plan = el('div');
+    if (day?.plan.length) {
+      const ul = el('ul');
+      ul.append(...day.plan.map(actividad => el('li', actividad)));
+      plan.append(ul);
+    }
+    if (hotel) facts(plan, [['Hotel', hotel.nombre], ['Dirección del hotel', hotel.direccion], ['Noches', hotel.noches?.toString() ?? null]]);
+    daySection(card, day?.plan.length ? 'Plan' : 'Hotel', 'plan', plan);
+  }
+  if (day?.horarios.length) {
+    const ul = el('ul', null, 'schedule');
+    for (const { hora, zona, actividad } of day.horarios) {
+      const item = el('li');
+      item.append(timeEl(hora, zona ? `${hora} (${zona})` : hora), ' ', actividad);
+      ul.append(item);
+    }
+    daySection(card, 'Horarios', 'horarios', ul);
+  }
+  for (const [field, title] of [['tiempo', 'Tiempo'], ['lugar', 'Qué hay en el lugar'], ['manana', 'Mañana']]) {
+    if (day?.[field]) daySection(card, title, field, el('p', day[field]));
+  }
+}
+function dayCard(day, collapsed) {
+  const card = el(collapsed ? 'details' : 'article', null, 'day');
+  const heading = el(collapsed ? 'summary' : 'h3', null, 'day-heading');
+  heading.append(el('span', day.tipo, 'day-title'));
+  const date = timeEl(day.fecha, dateLabel(day.fecha));
+  date.className = 'day-date';
+  heading.append(' ', date);
+  card.append(heading);
+  daySections(card, day);
+  return card;
+}
+function infoCard(cards, title, name) {
+  const card = el('section', null, 'card');
+  card.dataset.card = name;
+  card.append(el('h2', title));
+  cards.append(card);
+  return card;
+}
+function facts(card, pairs) {
+  const dl = el('dl');
+  for (const [label, value] of pairs) {
+    if (value === null) continue;
+    const row = el('div'), detail = el('dd');
+    detail.append(value);
+    row.append(el('dt', label), detail);
+    dl.append(row);
+  }
+  card.append(dl);
+}
+function render(data, fecha) {
+  const view = $('#trip-view').content.cloneNode(true);
+  const group = view.querySelector('.group');
+  if (data.grupo) { group.textContent = data.grupo; group.hidden = false; }
+  const chips = view.querySelector('.chips');
+  const [from, to] = [dateOf(data.inicio), dateOf(data.fin)];
+  const dates = new Intl.DateTimeFormat('es-ES', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
+  chips.append(el('li', dates.formatRange(from, to)));
+  if (data.personas) chips.append(el('li', `${data.personas} ${data.personas === 1 ? 'persona' : 'personas'}`));
+  const { dentro, activo } = itinerary(data, fecha);
+  if (dentro) {
+    const today = view.querySelector('.today-card');
+    today.hidden = false;
+    const date = view.querySelector('.today-date');
+    date.append(timeEl(fecha, dateLabel(fecha)));
+    if (activo) date.append(` · ${activo.tipo}`);
+    daySections(today, activo, data.hotel);
+  } else {
+    const notice = view.querySelector('.day-notice');
+    notice.textContent = 'Fuera de las fechas del viaje. Aquí tienes la ficha completa.';
+    notice.hidden = false;
+  }
+  if (data.dias.length) {
+    view.querySelector('.days').hidden = false;
+    const timeline = view.querySelector('.timeline');
+    for (const day of data.dias) timeline.append(dayCard(day, dentro));
+  }
+
+  const cards = view.querySelector('.cards');
+  if (data.vuelos.length) {
+    const card = infoCard(cards, 'Vuelos', 'vuelos'), ul = el('ul');
+    card.append(el('p', 'Horas locales de cada aeropuerto.'), ul);
+    for (const { codigo, salida, llegada } of data.vuelos) {
+      const li = el('li');
+      li.append(el('strong', codigo), ` · ${salida.aeropuerto} `, timeEl(salida.hora), ` → ${llegada.aeropuerto} `, timeEl(llegada.hora));
+      ul.append(li);
+    }
+  }
+  if (data.hotel) {
+    const { nombre, direccion, noches } = data.hotel;
+    facts(infoCard(cards, 'Hotel', 'hotel'), [['Nombre', nombre], ['Dirección', direccion], ['Noches', noches?.toString() ?? null]]);
+  }
+  if (data.parking) {
+    const { ubicacion, entrega, recogida } = data.parking;
+    const card = infoCard(cards, 'Parking · T4', 'parking');
+    facts(card, [['Ubicación', ubicacion], ['Entrega', entrega && timeEl(entrega)], ['Recogida', recogida && timeEl(recogida)]]);
+    if (entrega || recogida) card.append(el('p', 'Horas locales de la T4.'));
+    card.append(el('p', 'Acuérdate de llevar el QR.'));
+  }
+  if (data.util) {
+    const { diferencia, amanecer, atardecer, entradas } = data.util;
+    const card = infoCard(cards, 'Útiles', 'util'), ul = el('ul');
+    if (diferencia) {
+      const hours = madridDifference(dentro ? fecha : data.inicio);
+      ul.append(el('li', hours === 0 ? 'Lisboa y Madrid tienen la misma hora.' :
+        `Lisboa: ${Math.abs(hours)} ${Math.abs(hours) === 1 ? 'hora' : 'horas'} ${hours > 0 ? 'menos' : 'más'} que Madrid.`));
+    }
+    if (amanecer || atardecer) {
+      const sun = el('li');
+      if (amanecer) sun.append('Amanecer: ', timeEl(amanecer));
+      if (atardecer) sun.append(amanecer ? ' · Puesta de sol: ' : 'Puesta de sol: ', timeEl(atardecer));
+      sun.append(' (Lisboa)');
+      ul.append(sun);
+    }
+    if (entradas) ul.append(el('li', 'Lleva las entradas en la app.'));
+    card.append(ul);
+  }
+  app.replaceChildren(view);
+}
+
+function showGate(message) {
+  app.hidden = true;
+  app.replaceChildren();
+  trip = null;
+  gate.hidden = false;
+  status.textContent = message;
+  signOut.hidden = !googleUser || parentOk();
+  signIn.hidden = parentOk();
+  signIn.disabled = !google || !!pending;
+  retry.hidden = !project || !currentSession() || !!pending;
+}
+
+async function syncSession(force = false) {
+  if (!project) return;
+  const session = currentSession();
+  if (!force && session === selectedSession) return;
+  selectedSession = session;
+  pending?.abort();
+  pending = null;
+  if (!session) {
+    showGate(google ? 'Sin sesión' : 'Acceso · Google no disponible');
+    return;
+  }
+  const request = new AbortController();
+  pending = request;
+  showGate('Cargando la ficha…');
+  try {
+    const result = await readTrip(session, request.signal);
+    if (request.signal.aborted || session !== currentSession()) return;
+    pending = null;
+    if (!result) { showGate('La ficha de Lisboa no está disponible.'); return; }
+    render(result, effectiveDate(location.search));
+    trip = result;
+    app.hidden = false;
+    gate.hidden = true;
+    signOut.hidden = session === casaSession;
+  } catch {
+    if (request.signal.aborted || session !== currentSession()) return;
+    pending = null;
+    showGate('No se ha podido abrir la ficha con esta sesión.');
+  }
+}
+
+async function setup() {
+  try {
+    const response = await fetch('/tablon/firebase.public.json', { cache: 'no-store' });
+    if (!response.ok) throw new Error('config');
+    const config = await response.json();
+    if (typeof config.projectId !== 'string' || !/^[a-z][a-z0-9-]{4,29}$/u.test(config.projectId)) throw new Error('project');
+    project = config.projectId;
+    if (parentOk()) void syncSession();
+    const [{ initializeApp }, auth] = await Promise.all([
+      import('https://www.gstatic.com/firebasejs/12.1.0/firebase-app.js'),
+      import('https://www.gstatic.com/firebasejs/12.1.0/firebase-auth.js')
+    ]);
+    const service = auth.initializeAuth(initializeApp(config), {
+      persistence: auth.browserLocalPersistence, popupRedirectResolver: auth.browserPopupRedirectResolver
+    });
+    const provider = new auth.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    google = { login: () => auth.signInWithPopup(service, provider), logout: () => auth.signOut(service) };
+    auth.onAuthStateChanged(service, user => {
+      googleUser = user;
+      if (!currentSession() && selectedSession === null) showGate('Sin sesión');
+      else void syncSession();
+    });
+  } catch {
+    if (!parentOk() || !project) showGate('Acceso · configuración no disponible');
+  }
+}
+
+signIn.addEventListener('click', async () => {
+  if (!google) return;
+  signIn.disabled = true;
+  status.textContent = 'Google · entrando…';
+  try { await google.login(); }
+  catch { if (!trip && !pending) showGate('No se ha podido iniciar sesión con Google.'); }
+  finally { if (!pending) signIn.disabled = false; }
+});
+signOut.addEventListener('click', async () => {
+  if (!google) return;
+  googleUser = null;
+  void syncSession();
+  try { await google.logout(); } catch { showGate('No se ha podido cerrar la sesión de Google.'); }
+});
+retry.addEventListener('click', () => void syncSession(true));
+// Casa puede autorizarse o cerrar sesión después de que cargue un iframe precargado.
+if (embedded) setInterval(() => void syncSession(), 1000);
+window.addEventListener('pageshow', event => { if (event.persisted) void syncSession(true); });
+void setup();
