@@ -262,15 +262,56 @@ test('reservas, lugares y textos tienen límites; los bloques antiguos siguen si
   assert.equal(selectLisboa(payload({ dias: [{ ...dias[1], lugar: long }] })).dias[0].lugar, long);
 });
 
-test('las descripciones largas de lugares se conservan enteras con el mismo filtro', () => {
-  const descripcion = `${'Paseo por una galería de ejemplo. '.repeat(22)}Fin de la visita.`;
-  const [day] = selectLisboa(payload({ dias: [{ ...dias[1], lugar: [
-    { nombre: 'Galería', descripcion },
-    { nombre: 'Sala', descripcion: `${descripcion} Reserva X12345` },
-    { nombre: 'Patio', descripcion: 'a'.repeat(801) }
-  ] }] })).dias;
-  assert.ok(descripcion.length > 718 && descripcion.length <= 800);
-  assert.deepEqual(day.lugar.map(place => place.descripcion), [descripcion, null, null]);
+const sampleProse = (length, ending = ' Fin de la visita.') =>
+  'Paseo por una galería de ejemplo. '.repeat(length).slice(0, length - ending.length) + ending;
+const projectDay = fields => selectLisboa(payload({ dias: [{ ...dias[1], ...fields }] })).dias[0];
+
+test('la prosa larga se conserva íntegra en plan, horarios y ambas formas de lugar', () => {
+  for (const length of [181, 184, 305]) {
+    const actividad = sampleProse(length);
+    const horario = { actividad, hora: '09:30' };
+    assert.deepEqual(projectDay({ plan: actividad }).plan, [actividad]);
+    const day = projectDay({ plan: [actividad, { actividad }], horarios: [horario] });
+    assert.deepEqual(day.plan, [actividad, actividad]);
+    assert.deepEqual(day.horarios, [{ ...horario, zona: null }]);
+    assert.deepEqual(projectDay({ plan: [horario] }).horarios, day.horarios);
+  }
+  for (const length of [532, 535, 697, 718]) {
+    const descripcion = sampleProse(length);
+    assert.equal(projectDay({ lugar: descripcion }).lugar, descripcion);
+    assert.equal(projectDay({ lugar: { descripcion } }).lugar?.[0].descripcion, descripcion);
+  }
+});
+
+test('plan, horarios y lugar aceptan 800 caracteres por elemento y descartan 801 sin truncar', () => {
+  const max = sampleProse(800);
+  const over = max + '.';
+  const timed = actividad => ({ actividad, hora: '09:30' });
+  assert.deepEqual(projectDay({ plan: max }).plan, [max]);
+  assert.deepEqual(projectDay({ plan: over }).plan, []);
+  const day = projectDay({ plan: [max, over, { actividad: over }, { actividad: max }],
+    horarios: [timed(over), timed(max)] });
+  assert.deepEqual(day.plan, [max, max]);
+  assert.deepEqual(day.horarios, [{ ...timed(max), zona: null }]);
+  const legacy = projectDay({ plan: [timed(over), timed(max)] });
+  assert.deepEqual(legacy.plan, []);
+  assert.deepEqual(legacy.horarios, day.horarios);
+  assert.equal(projectDay({ lugar: max }).lugar, max);
+  assert.equal(projectDay({ lugar: over }).lugar, null);
+  assert.equal(projectDay({ lugar: [{ descripcion: over }, { descripcion: max }] }).lugar.length, 1);
+  assert.equal(projectDay({ lugar: { descripcion: max } }).lugar[0].descripcion, max);
+  assert.equal(projectDay({ lugar: { descripcion: over } }).lugar, null);
+});
+
+test('el filtro de privacidad revisa también el final del texto largo en todos los formatos', () => {
+  for (const ending of [' https://example.test', ' Reserva X12345', ' 1234 BCD', ' Movilidad reducida', ' 20 €']) {
+    const privado = sampleProse(800, ending);
+    const timed = { actividad: privado, hora: '09:30' };
+    const day = projectDay({ plan: [privado, { actividad: privado }], horarios: [timed], lugar: privado });
+    assert.deepEqual([day.plan, day.horarios, day.lugar], [[], [], null]);
+    assert.deepEqual(projectDay({ plan: [timed] }).horarios, []);
+    assert.equal(projectDay({ lugar: { nombre: 'Galería', descripcion: privado } }).lugar[0].descripcion, null);
+  }
 });
 
 test('Maps usa una sola dirección saneada como parámetro en un origen fijo', () => {

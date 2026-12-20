@@ -6,6 +6,7 @@ const kinds = new Map([
 ]);
 const zones = new Map([['lisboa', 'hora de Lisboa'], ['madrid', 'hora de Madrid']]);
 const visits = new Map([['comida', 'Comida'], ['entrada', 'Entradas']]);
+const PROSE_LIMIT = 800;
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const list = (value, limit) => Array.isArray(value) ? value.slice(0, limit) : [];
 const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max ? value : null;
@@ -75,12 +76,12 @@ function tripDate(value, inicio, fin) {
 
 function place(value) {
   const nombre = text(value?.nombre);
-  const descripcion = text(value?.descripcion, 800);
+  const descripcion = text(value?.descripcion, PROSE_LIMIT);
   const direccion = address(value?.direccion);
   return nombre || descripcion || direccion ? { nombre, descripcion, direccion } : null;
 }
 
-function schedule(item, actividad = text(item?.actividad, 180)) {
+function schedule(item, actividad = text(item?.actividad, PROSE_LIMIT)) {
   if (!object(item) || !actividad || (item.zona !== undefined && !zones.has(item.zona))) return null;
   const hora = time(item.hora);
   return hora ? { actividad, hora, zona: item.zona === 'madrid' ? zones.get('madrid') : null } : null;
@@ -94,13 +95,13 @@ function day(value, inicio, fin) {
   const legacy = !Array.isArray(value.horarios);
   const horarios = list(value.horarios, 24).map(item => schedule(item)).filter(Boolean);
   const plan = list(typeof value.plan === 'string' ? [value.plan] : value.plan, 24).flatMap(item => {
-    const actividad = text(object(item) ? item.actividad : item, 180);
+    const actividad = text(object(item) ? item.actividad : item, PROSE_LIMIT);
     if (!actividad) return [];
     const timed = legacy && schedule(item, actividad);
     if (timed) { horarios.push(timed); return []; }
     return [actividad];
   });
-  const lugar = typeof value.lugar === 'string' ? text(value.lugar, 400) :
+  const lugar = typeof value.lugar === 'string' ? text(value.lugar, PROSE_LIMIT) :
     list(object(value.lugar) ? [value.lugar] : value.lugar, 12).map(place).filter(Boolean);
   return { fecha, tipo, plan, horarios: sortSchedule(fecha, horarios), tiempo: text(value.tiempo, 400),
     lugar: Array.isArray(lugar) && !lugar.length ? null : lugar, manana: text(value.manana, 400) };
