@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { effectiveDate, identifyLisboaTrip, itinerary, lisboaCardHref, madridDifference, mapsHref, readLisboaDocument, selectDay, selectLisboa, sortSchedule, validDate } from './logic.mjs';
 import { mergeViajes } from '../logic.mjs';
 
@@ -265,6 +266,48 @@ test('reservas, lugares y textos tienen límites; los bloques antiguos siguen si
 const sampleProse = (length, ending = ' Fin de la visita.') =>
   'Paseo por una galería de ejemplo. '.repeat(length).slice(0, length - ending.length) + ending;
 const projectDay = fields => selectLisboa(payload({ dias: [{ ...dias[1], ...fields }] })).dias[0];
+
+test('el ejemplo ficticio del contrato de Sincro conserva todos sus campos en el lector real', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const blocks = [...readme.matchAll(/^<!-- sincro-lisboa-json:inicio -->\r?\n```json\r?\n([\s\S]*?)\r?\n```\r?\n<!-- sincro-lisboa-json:fin -->$/gmu)];
+  assert.equal(blocks.length, 1, 'debe haber un solo ejemplo JSON marcado');
+  const example = JSON.parse(blocks[0][1]);
+  const { inicio, fin, ficha_lisboa } = example.viajes.find(trip => trip.id === 'lisboa');
+  const { grupo, personas, dias, vuelos, reservas, util } = ficha_lisboa;
+  const tipos = new Map([['llegada', 'Llegada'], ['centro', 'Centro'], ['belem', 'Belém'], ['vuelta', 'Vuelta']]);
+  assert.deepEqual(dias.map(day => day.tipo), [...tipos.keys()]);
+  assert.ok(dias.every(day => day.plan.length && day.horarios.length && day.tiempo && day.manana &&
+    Array.isArray(day.lugar) && day.lugar.length && day.lugar.every(p => p.nombre && p.descripcion && p.direccion)));
+  assert.deepEqual(reservas.map(r => r.tipo).sort(), ['comida', 'entrada', 'hotel', 'parking']);
+  assert.equal(vuelos.length, 2);
+  const [comida, entrada] = ['comida', 'entrada'].map(tipo => reservas.find(r => r.tipo === tipo));
+  const detail = tipo => {
+    const { tipo: _, ...fields } = reservas.find(r => r.tipo === tipo);
+    return fields;
+  };
+
+  // Solo las traducciones y valores por defecto esperados; los textos se comparan literalmente.
+  assert.deepEqual(selectLisboa(example), {
+    inicio, fin, grupo, personas, vuelos,
+    dias: dias.map(({ tipo, horarios, ...day }) => ({
+      ...day, tipo: tipos.get(tipo),
+      horarios: horarios.map(({ zona, ...row }) => ({ ...row, zona: zona === 'madrid' ? 'hora de Madrid' : null }))
+    })),
+    reservas: [{ hora: null, hasta: null, ...comida, tipo: 'Comida' }, { ...entrada, tipo: 'Entradas' }],
+    hotel: detail('hotel'), parking: detail('parking'),
+    util: { diferencia: util.diferencia_horaria, amanecer: util.amanecer, atardecer: util.atardecer, entradas: util.entradas_app }
+  });
+});
+
+test('los ejemplos del contrato de Sincro coinciden con la puntuación y los patrones del lector', () => {
+  const aceptados = ['«Visita» – patio', 'Mañana: desayuno en el hotel', 'Tarde-noche', 'Después', 'Mediodía', 'Tarde',
+    '25–28 de diciembre', 'el 25 de diciembre', '28042', 'IB535', 'IB1234', 'ZZ17'];
+  const rechazados = ['"Visita"', '“Visita”', 'Visita — patio', 'Visita + patio', 'Visita * patio', '[Visita]', '# Visita',
+    'Visita\nPatio', 'Confirmación', 'confirmacion', 'Precio', 'alvarogt.com', '123456', 'AbC123', 'ib535',
+    'del 25 al 28 de diciembre'];
+  assert.deepEqual(projectDay({ plan: aceptados }).plan, aceptados);
+  assert.deepEqual(projectDay({ plan: rechazados }).plan, []);
+});
 
 test('la prosa larga se conserva íntegra en plan, horarios y ambas formas de lugar', () => {
   for (const length of [181, 184, 305]) {
