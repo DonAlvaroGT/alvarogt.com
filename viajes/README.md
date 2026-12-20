@@ -15,3 +15,130 @@ Campos opcionales del vuelo (schema_version 1; `ruta` se conserva): origen, dest
 Resumen: ciudades cortas (`ciudades`). Disney enlaza a `/disney/` en alvarogt.com; no tocar esa carpeta.
 
 Ir a día debajo del login: mueve Hoy y Mañana. Botón Hoy vuelve al día real. `?fecha=YYYY-MM-DD` también vale. Tocar un día del mes con viaje abre la vista Hoy de esa fecha (como `?fecha=`); un día sin viaje no cambia la fecha.
+
+## Lisboa: contrato de Sincro (privado, esquema 1)
+
+### De Otto a la ficha
+
+La fuente de los cambios es la entrada de Otto sobre Lisboa en `sincro/novedades-grokbot.md` del [repo privado gabinete](https://github.com/DonAlvaroGT/gabinete). Lee la entrada correspondiente por fecha y autor. Trabaja sobre el borrador privado existente y aplica solo lo que cambie en esa fuente: no sustituyas reservas, vuelos u otros datos confirmados por deducciones ni por este ejemplo. Si falta un día, un dato o su confirmación, no te lo inventes. El lector de referencia es [`lisboa/logic.mjs`](lisboa/logic.mjs), función `selectLisboa`.
+
+El cuerpo JSON lleva `schema_version: 1` (número), `viajes` como lista y exactamente un viaje con `id: "lisboa"`. En ese viaje, `inicio` y `fin` son fechas reales `YYYY-MM-DD` (año 1000–9999, con ceros en mes y día e `inicio <= fin`), y `ficha_lisboa` es un objeto. En el documento real modifica solo `ficha_lisboa`; el destino es `casa_json/viajes`, accesible a las cuentas autorizadas de Viajes, no solo las de Casa. No leas ni modifiques `casa_json/viajes_casa` para esta tarea.
+
+En `dias`, pon un objeto por fecha con contenido confirmado. `fecha` debe estar entre `inicio` y `fin`, inclusive, y `tipo` debe ser exactamente `llegada`, `centro`, `belem` o `vuelta`. Si falla uno de los dos, se descarta todo el día. De los duplicados se conserva el primer día válido; los días válidos se ordenan por fecha. Sin `?fecha=` se elige Hoy (`Europe/Lisbon`) si está en la ficha, o el primer día disponible. Una fecha del enlace solo se aplica si el parámetro es único, válido y figura en la ficha.
+
+| Sección de Otto | Campo del día | Forma y límite |
+| --- | --- | --- |
+| Plan y hotel | `plan` | Texto único o lista de hasta 24 textos, 800 caracteres por elemento. La reserva de hotel estructurada va aparte, no se deduce de la prosa. |
+| Horarios | `horarios` | Hasta 24 objetos `{actividad, hora, zona?}`. `actividad`: 800 caracteres. `hora`: `HH:MM`; `zona`: `lisboa` (o se omite) o `madrid`. Otra zona, una hora inválida o una actividad filtrada descartan la fila. Se ordenan por la hora equivalente en Lisboa, sin cambiar la hora local mostrada. |
+| Tiempo | `tiempo` | Un texto de hasta 400 caracteres. |
+| Qué hay en el lugar | `lugar` | Un texto de hasta 800 caracteres, un objeto `{nombre?, descripcion?, direccion?}` o una lista de hasta 12 objetos de ese tipo. `nombre`: 100; `descripcion`: 800; `direccion`: 160. Se elimina el objeto si no conserva ningún campo válido. Usa un objeto por sitio o tema distinto. |
+| Mañana | `manana` | Resumen del día siguiente, en un texto de hasta 400 caracteres. No confundir la sección con una actividad de la mañana del día actual. |
+
+- Usa `horarios` solo para horas exactas confirmadas. Todos los campos de hora usan texto `HH:MM`, de `00:00` a `23:59`, sin prefijos, espacios, intervalos ni segundos. «Mañana: desayuno en el hotel», «Tarde-noche», «Después», «Mediodía» y «Tarde» van en `plan`, con su actividad si consta. No les asignes una hora ni las pongas en `manana`. Lo mismo para una hora orientativa como `~16:30`: si consta, se puede conservar en `plan`, no en `hora`.
+- Compatibilidad: un elemento de `plan` también puede ser `{actividad, hora?, zona?}` (800 caracteres en `actividad`). Si `horarios` no es una lista, los objetos con hora y zona válidas pasan a `horarios`; si no, queda solo `actividad` en `plan`. Para nuevas fichas, usa textos en `plan` y objetos en `horarios`.
+
+### Campos comunes, vuelos y reservas
+
+| Campo en `ficha_lisboa` | Forma y límite |
+| --- | --- |
+| `dias` | Hasta 31 objetos; ver tabla anterior. |
+| `grupo` | Texto opcional de hasta 100 caracteres. Usa la etiqueta autorizada, no una lista de personas. |
+| `personas` | Número entero de 1 a 100 inclusive; no una cadena ni una lista. |
+| `vuelos` | Hasta 12 objetos `{codigo, salida: {aeropuerto, hora}, llegada: {aeropuerto, hora}}`. `codigo`: de 3 a 7 caracteres (formato abajo). Cada `aeropuerto`: exactamente 3 letras mayúsculas ASCII (IATA); cada `hora`: `HH:MM` local del aeropuerto. Si falta o falla alguno de esos campos, se pierde el vuelo entero. No pongas fechas, husos ni extras en estos objetos: no se leen. |
+| `reservas` | Hasta 24 objetos en total, contando `comida`, `entrada`, `hotel` y `parking`. |
+| `util` | Objeto opcional con `diferencia_horaria` y `entradas_app` (solo el booleano `true` activa el aviso), `amanecer` y `atardecer` (horas exactas de Lisboa). Se omite la tarjeta si no queda nada que mostrar. |
+
+- Código de vuelo: `^(?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\d{1,4}[A-Z]?$`. Son dos caracteres de aerolínea (dos letras, o una letra y un dígito en cualquier orden), de 1 a 4 dígitos y una letra final opcional. Sin espacios, con letras mayúsculas ASCII. Utiliza el código del vuelo, nunca el localizador de la reserva.
+- `tipo: "comida"` o `"entrada"`: requiere `nombre` (100 caracteres). Admite `direccion` (160), `fecha`, `hora` y `hasta`. Si se da una `fecha` no nula pero inválida o fuera del viaje, se descarta la reserva; sin fecha se permite. `hora` y `hasta` son horas de Lisboa; `hasta` solo se conserva si `hora` es válida y `hasta` es posterior ese mismo día. Deja sin hora una reserva sin hora exacta confirmada. Con fecha de un día de la ficha, sale en Horarios, tras las horas conocidas si no tiene hora. Sin día asociado, sale en Reservas.
+- `tipo: "hotel"`: `nombre` (100), `direccion` (160), `noches` (entero de 1 a 366), `fecha_entrada`, `fecha_salida`, `hora_entrada`, `hora_salida` (Lisboa). `tipo: "parking"`: `ubicacion` (160, etiqueta), `direccion` (160), `fecha_entrega`, `fecha_recogida`, `entrega`, `recogida` (hora local de la T4). En ambos casos los campos son opcionales; se ignoran los inválidos y hace falta al menos un campo válido. Las fechas deben estar dentro del viaje; dos fechas válidas pero invertidas invalidan el bloque. No deduzcas horas de otros hitos ni uses rangos invertidos.
+- Para cada uno de `hotel` y `parking`, se usa la reserva si hay exactamente una de ese tipo y resulta válida; si no, el lector prueba el bloque antiguo `ficha_lisboa.hotel` o `ficha_lisboa.parking` con esos mismos campos sin `tipo`. Evita duplicar reservas del mismo tipo para hotel o parking.
+- En cualquier `direccion`, pon solo la dirección postal confirmada: debe contener al menos una letra y no puede contener `%` ni `?`. No guardes coordenadas, URLs de Maps ni `url`: el lector genera el enlace solo con la dirección validada. No se envía a Maps hasta abrir el enlace.
+
+### Qué se conserva y qué se descarta
+
+El lector cuenta caracteres como `String.length` de JavaScript (unidades UTF-16), antes y después de normalizar a Unicode NFKC y quitar espacios de los extremos. No recorta para ajustar al límite: si falla el tipo, el tamaño, el formato o el filtro, desaparece el valor entero (o el objeto si falla un campo obligatorio), sin aviso en la página. También se ignoran las claves que no reconoce. Las listas se limitan a sus primeros N elementos **antes** de validarlos, sin recuperar elementos posteriores aunque se descarten anteriores. Divide la prosa larga en elementos por tema cuando el esquema lo permita; para `tiempo` y `manana`, usa un solo texto dentro del límite.
+
+- En texto ya normalizado se admiten letras y marcas de acento Unicode, dígitos `0–9`, espacio normal y esta puntuación: `. , ; : · ' ’ ( ) º ª – & / - ~ ° % → « » ¡ ! ¿ ?`. No se admiten comillas dobles rectas ni curvas (`"`, `“”`), raya larga `—`, `+`, `*`, corchetes `[]`, `#`, emojis ni caracteres de control o formato, incluidos saltos de línea, tabuladores y marcas invisibles de dirección. Las comillas del propio JSON son sintaxis; escribir `\"` dentro de una cadena no hace que el lector acepte la comilla. Quita el marcado Markdown; usa `«»`, guion `-` o semirraya `–` cuando corresponda, y separa los párrafos en entradas donde se admitan listas.
+- Aunque los caracteres sean válidos, el filtro comprueba el texto entero sin distinguir mayúsculas para la mayoría de los patrones. Rechaza correos, HTML, símbolos de moneda, protocolos (`https:`, `file:`, `mailto:`, etc.), `//`, IP y dominios como `alvarogt.com` aunque no tengan enlace. Rechaza términos como `confirmación` / `confirmacion`, `precio`, `importe`, `coste`, `compra`, `euros`, `USD`, `PNR`, `QR`, `localizador`, `contraseña`, `modelo`, `matrícula` y términos de movilidad (`PMR`, `silla de ruedas`, etc.). No incluyas esa información, aunque esté redactada de otra forma.
+- Rechaza números de 6 o más dígitos seguidos, decimales con dos cifras (`12,00` o `12.00`), agrupaciones de miles (`1.300` o `1 300`) y cifras con moneda. Un código postal como `28042` puede pasar solo; `reserva 28042`, `referencia 28042` o `código de reserva` no. También se detectan códigos detrás de «Reserva» (5 a 8 mayúsculas o dígitos) y palabras ASCII de 5 o más caracteres que mezclan letras y números (`AbC123`). En texto, `IB` en mayúsculas seguido de 1 a 4 dígitos (`IB535`) es la excepción explícita para la detección de matrículas y códigos mixtos; `ib535` no lo es. Un código corto como `ZZ17` pasa como texto por longitud, no por una excepción de vuelos. Para vuelos usa `vuelos[].codigo`, con su patrón propio.
+- El detector de matrículas también encuentra formatos separados por guiones o espacios (por ejemplo, `1234 BCD`, `M 1234 AB` y `AB-12-CD`). Por eso **`del 25 al 28 de diciembre` se descarta**: `al 28 de` encaja en el patrón. Comprobado con el lector: `25–28 de diciembre` y `el 25 de diciembre` sí pasan. Las excepciones de fecha solo cubren coincidencias exactas como `el 25 de diciembre`, `el 25 es festivo`, `de 1755` o `en 1834`; una matrícula contigua o solapada sigue descartando el texto. No cambies el filtro para que pase un párrafo y nunca uses reformulaciones para introducir datos que no deban aparecer.
+
+### Ejemplo completo (datos ficticios, no subir)
+
+Este JSON es un cuerpo de prueba, no un sustituto del documento real. Fechas, nombres, direcciones, reservas y horas son inventados.
+
+<!-- sincro-lisboa-json:inicio -->
+```json
+{
+  "schema_version": 1,
+  "viajes": [
+    {
+      "id": "lisboa",
+      "inicio": "2032-05-07",
+      "fin": "2032-05-10",
+      "ficha_lisboa": {
+        "grupo": "Grupo de ejemplo",
+        "personas": 4,
+        "dias": [
+          {
+            "fecha": "2032-05-07",
+            "tipo": "llegada",
+            "plan": ["Después: dejar las maletas", "Tarde-noche: paseo por el barrio"],
+            "horarios": [{"actividad": "Encuentro en el vestíbulo", "hora": "17:15"}],
+            "tiempo": "16 °C · cielo cubierto",
+            "lugar": [{"nombre": "Plaza del Papel", "descripcion": "Una plaza imaginaria con soportales.", "direccion": "Praça Inventada 1, 1234-567"}],
+            "manana": "Paseo por el centro."
+          },
+          {
+            "fecha": "2032-05-08",
+            "tipo": "centro",
+            "plan": ["Mañana: desayuno en el hotel", "Mediodía: comer en el centro"],
+            "horarios": [{"actividad": "Paseo guiado", "hora": "10:00", "zona": "lisboa"}],
+            "tiempo": "18 °C · lluvia 20%",
+            "lugar": [{"nombre": "Galería del Papel", "descripcion": "En el patio ficticio hay una exposición de maquetas.", "direccion": "Rua Inventada 2, 1234-568"}],
+            "manana": "Visita a Belém."
+          },
+          {
+            "fecha": "2032-05-09",
+            "tipo": "belem",
+            "plan": ["Tarde: merienda y paseo junto al río"],
+            "horarios": [{"actividad": "Encuentro junto a la fuente", "hora": "09:30"}],
+            "tiempo": "19 °C · claros",
+            "lugar": [{"nombre": "Jardín del Papel", "descripcion": "Un jardín de ejemplo con un mirador al río.", "direccion": "Largo Inventado 3, 1234-569"}],
+            "manana": "Recoger las maletas y volver."
+          },
+          {
+            "fecha": "2032-05-10",
+            "tipo": "vuelta",
+            "plan": ["Desayuno y salida del hotel"],
+            "horarios": [{"actividad": "Encuentro en la T4", "hora": "19:15", "zona": "madrid"}],
+            "tiempo": "17 °C · viento suave",
+            "lugar": [{"nombre": "Paseo del Papel", "descripcion": "Un paseo imaginario para despedir el viaje.", "direccion": "Travessa Inventada 4, 1234-570"}],
+            "manana": "Ya no hay plan de viaje."
+          }
+        ],
+        "vuelos": [
+          {"codigo": "ZZ701", "salida": {"aeropuerto": "AAA", "hora": "12:15"}, "llegada": {"aeropuerto": "BBB", "hora": "12:45"}},
+          {"codigo": "Z9702A", "salida": {"aeropuerto": "BBB", "hora": "16:15"}, "llegada": {"aeropuerto": "AAA", "hora": "18:45"}}
+        ],
+        "reservas": [
+          {"tipo": "comida", "nombre": "Fonda del Papel", "fecha": "2032-05-08", "direccion": "Rua Inventada 5, 1234-571"},
+          {"tipo": "entrada", "nombre": "Museo del Papel", "fecha": "2032-05-09", "hora": "10:15", "hasta": "10:45", "direccion": "Praça Inventada 6, 1234-572"},
+          {"tipo": "hotel", "nombre": "Hotel del Papel", "direccion": "Rua Inventada 7, 1234-573", "noches": 3, "fecha_entrada": "2032-05-07", "hora_entrada": "15:00", "fecha_salida": "2032-05-10", "hora_salida": "11:00"},
+          {"tipo": "parking", "ubicacion": "Zona de ejemplo de la T4", "direccion": "Calle Inventada 8, 28042", "fecha_entrega": "2032-05-07", "entrega": "10:15", "fecha_recogida": "2032-05-10", "recogida": "19:45"}
+        ],
+        "util": {"diferencia_horaria": true, "amanecer": "06:30", "atardecer": "20:30", "entradas_app": true}
+      }
+    }
+  ]
+}
+```
+<!-- sincro-lisboa-json:fin -->
+
+### Validación y subida segura
+
+1. Prepara la ficha en el borrador privado, fuera del repositorio web (directorio `0700`, archivo `0600`). Sin el sí explícito de Álvaro para la subida no toques Firestore. No guardes datos reales, fuentes, tokens ni credenciales en Git, una PR, CI, archivos estáticos o logs.
+2. Prueba en privado con `selectLisboa`: carga el candidato en memoria y compara cada texto, fecha, hora y dirección con lo que se espera ver, no solo el número de elementos. Revisa también que nada privado haya quedado en campos que sí se leen. Corrige el borrador o consulta si falta un dato; no rellenes ni hagas pasar contenido sensible. En el repo, `npm test` comprueba el ejemplo de arriba con el mismo lector.
+3. Solo tras el sí, relee en privado el `body` vigente de `casa_json/viajes` con la identidad autorizada. Comprueba el esquema y el viaje único. En una copia privada del JSON canónico sustituye solo esa `ficha_lisboa`; compara el resto del JSON de forma estructural, incluidos los demás viajes, fechas y metadatos. Aborta si falta el documento, cambia la base o hay discrepancias. No uses el ejemplo ni copies o subas `viajes_casa`.
+4. Coordina que no haya otra escritura y reconfirma la versión vigente justo antes de ejecutar, desde la raíz del repo, `python3 go/casa_put_json.py --name viajes/viajes.json --file /ruta/privada/viajes.json`. `--name` apunta a `casa_json/viajes`; `--file` es la copia canónica completa, no la ficha suelta. El script reemplaza el campo `body` entero, no hace merge ni aplica una precondición de concurrencia. No ejecutes si no puedes descartar una edición concurrente.
+5. Relee el mismo documento en privado: verifica que el nuevo `body` coincide con el candidato y que solo cambió la ficha. Vuelve a pasar el lector y comprueba la ficha con acceso autorizado. Informa solo del resultado. Si la verificación falla, para y avisa; no reintentes ni reviertas a ciegas.

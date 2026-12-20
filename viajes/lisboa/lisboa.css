@@ -23,25 +23,29 @@ button:disabled{opacity:.62;cursor:default}
 
 .trip-content{padding-top:1.4rem;display:grid;gap:1rem}
 h2{font-size:clamp(1.2rem,4vw,1.55rem);line-height:1.25;margin:0 0 .45rem}
-h3,.day-title{font-size:1.03rem;font-weight:750}
-.time-note,.day-notice{margin:0 0 .75rem;color:var(--muted)}
-.timeline{margin-inline-start:.35rem;border-inline-start:2px solid #db9d14;padding-inline-start:1rem;display:grid;gap:.55rem}
-.day,.card{position:relative;background:white;border:1px solid var(--line);border-radius:.85rem;overflow-wrap:anywhere}
-.day::before{content:'';position:absolute;top:1.05rem;inset-inline-start:-1.43rem;background:var(--blue);border:2px solid var(--paper);width:.72rem;height:.72rem;border-radius:50%}
+h3{font-size:1.03rem;font-weight:750}
+.time-note,.day-notice{margin:0;color:var(--muted)}
+.time-note{margin-bottom:.55rem}
+.days-heading{display:flex;align-items:center;justify-content:space-between;gap:.5rem}
+.days-heading h2{margin:0}
+.day-picker{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}
+.day-choice,.day-auto{background:white;border:1px solid #a4bfda;color:var(--blue)}
+.day-choice{display:grid;text-align:start;padding:.55rem .65rem;overflow-wrap:anywhere}
+.day-choice time::first-letter{text-transform:uppercase}
+.day-choice span,.day-auto{font-size:.84rem}
+.day-auto{padding:.35rem .65rem}
+.day-auto[aria-pressed=true]{border-color:var(--blue)}
+.day-choice[aria-pressed=true]{background:var(--blue);color:white;box-shadow:inset 4px 0 var(--gold)}
+.card{background:white;border:1px solid var(--line);border-radius:.85rem;overflow-wrap:anywhere}
 .today-card{border-color:#a4bfda;box-shadow:inset 4px 0 var(--gold)}
 .today-date{color:var(--muted);font-weight:650}
-.day-heading{padding:.72rem 1rem;margin:0;line-height:1.45}
-.day summary{list-style:none;min-height:44px;display:flex;align-items:center;gap:.5rem;cursor:pointer}
-.day summary::-webkit-details-marker{display:none}
-.day summary::after{content:'';margin-inline-start:auto;border-right:2px solid;border-bottom:2px solid;width:.5rem;height:.5rem;transform:rotate(45deg);flex:none}
-.day[open] summary::after{transform:rotate(225deg)}
-.day-date{font-size:.8rem;color:var(--muted);font-weight:650}
 .day-section ul,.card ul{margin:.1rem 0 0;padding-inline-start:1.25rem}
 .day-section li+li,.card li+li{margin-top:.3rem}
 .day-section{margin-top:.8rem}
-.day .day-section{margin:0 1rem .85rem}
 .day-section h3,.day-section p{margin:0 0 .2rem}
 .schedule time{font-weight:750;font-variant-numeric:tabular-nums}
+.address{display:block;color:var(--muted);font-size:.92rem}
+.address a{display:block;color:var(--blue);font-weight:700;width:fit-content;line-height:1.3;padding:.45rem 0}
 .cards{display:grid;gap:.75rem}
 .cards:empty{display:none}
 .card{min-width:0;padding:.85rem 1rem}
@@ -52,4 +56,4 @@ h3,.day-title{font-size:1.03rem;font-weight:750}
 .card dl div{display:grid;grid-template-columns:minmax(5.5rem,auto) 1fr;gap:.7rem;margin:.25rem 0}
 .card dt{font-weight:650}
 .card dd{margin:0}
-@media (min-width:44rem){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (min-width:44rem){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.day-picker{grid-template-columns:repeat(4,minmax(0,1fr))}}

@@ -1,4 +1,4 @@
-import { effectiveDate, itinerary, madridDifference, readLisboaDocument } from './logic.mjs?v=20261220c';
+import { mapsHref, madridDifference, readLisboaDocument, selectDay, sortSchedule } from './logic.mjs?v=20261220h';
 import { createViajesGoogle } from '../google-access.mjs?v=20261220e';
 
 const $ = selector => document.querySelector(selector);
@@ -43,6 +43,7 @@ async function readTrip(session, signal) {
 }
 
 const dateFormat = new Intl.DateTimeFormat('es-ES', { timeZone: 'UTC', day: 'numeric', month: 'short' });
+const weekdayFormat = new Intl.DateTimeFormat('es-ES', { timeZone: 'UTC', weekday: 'long' });
 const dateOf = iso => new Date(`${iso}T00:00:00Z`);
 const dateLabel = iso => dateFormat.format(dateOf(iso));
 const el = (tag, content, className) => {
@@ -62,7 +63,46 @@ function daySection(card, title, field, content) {
   section.append(el('h3', title), content);
   card.append(section);
 }
-function daySections(card, day, hotel) {
+function addressLine(address) {
+  const href = mapsHref(address);
+  if (!href) return null;
+  const line = el('span', address, 'address');
+  const link = el('a', 'Ver en Google Maps');
+  link.href = href;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  line.append(' ', link);
+  return line;
+}
+function dateAndTime(fecha, hora) {
+  if (!fecha && !hora) return null;
+  const line = el('span');
+  if (fecha) line.append(timeEl(fecha, dateLabel(fecha)));
+  if (hora) line.append(fecha ? ' · ' : '', timeEl(hora));
+  return line;
+}
+function scheduleItem({ hora, hasta, zona, actividad, tipo, nombre, direccion, fecha }) {
+  const item = el('li');
+  if (fecha) item.append(timeEl(fecha, dateLabel(fecha)), ' · ');
+  if (hora) {
+    item.append(timeEl(hora));
+    if (hasta) item.append('–', timeEl(hasta));
+    item.append(zona ? ` (${zona}) ` : ' ');
+  }
+  item.append(tipo ? `${tipo} · ${nombre}` : actividad);
+  const address = addressLine(direccion);
+  if (address) item.append(address);
+  return item;
+}
+function placeItem({ nombre, descripcion, direccion }) {
+  const item = el('li');
+  if (nombre) item.append(el('strong', nombre));
+  if (descripcion) item.append(nombre ? ' · ' : '', descripcion);
+  const address = addressLine(direccion);
+  if (address) item.append(address);
+  return item;
+}
+function daySections(card, day, hotel, reservas) {
   if (day?.plan.length || hotel) {
     const plan = el('div');
     if (day?.plan.length) {
@@ -70,32 +110,23 @@ function daySections(card, day, hotel) {
       ul.append(...day.plan.map(actividad => el('li', actividad)));
       plan.append(ul);
     }
-    if (hotel) facts(plan, [['Hotel', hotel.nombre], ['Dirección del hotel', hotel.direccion], ['Noches', hotel.noches?.toString() ?? null]]);
+    if (hotel) facts(plan, [['Hotel', hotel.nombre], ['Dirección del hotel', addressLine(hotel.direccion)], ['Noches', hotel.noches?.toString() ?? null]]);
     daySection(card, day?.plan.length ? 'Plan' : 'Hotel', 'plan', plan);
   }
-  if (day?.horarios.length) {
+  const entries = [...(day?.horarios ?? []), ...reservas];
+  if (entries.length) {
     const ul = el('ul', null, 'schedule');
-    for (const { hora, zona, actividad } of day.horarios) {
-      const item = el('li');
-      item.append(timeEl(hora, zona ? `${hora} (${zona})` : hora), ' ', actividad);
-      ul.append(item);
-    }
+    ul.append(...sortSchedule(day.fecha, entries).map(entry => scheduleItem({ ...entry, fecha: null })));
     daySection(card, 'Horarios', 'horarios', ul);
   }
   for (const [field, title] of [['tiempo', 'Tiempo'], ['lugar', 'Qué hay en el lugar'], ['manana', 'Mañana']]) {
-    if (day?.[field]) daySection(card, title, field, el('p', day[field]));
+    const value = day?.[field];
+    if (!value) continue;
+    const content = el(Array.isArray(value) ? 'ul' : 'p');
+    if (Array.isArray(value)) content.append(...value.map(placeItem));
+    else content.textContent = value;
+    daySection(card, title, field, content);
   }
-}
-function dayCard(day, collapsed) {
-  const card = el(collapsed ? 'details' : 'article', null, 'day');
-  const heading = el(collapsed ? 'summary' : 'h3', null, 'day-heading');
-  heading.append(el('span', day.tipo, 'day-title'));
-  const date = timeEl(day.fecha, dateLabel(day.fecha));
-  date.className = 'day-date';
-  heading.append(' ', date);
-  card.append(heading);
-  daySections(card, day);
-  return card;
 }
 function infoCard(cards, title, name) {
   const card = el('section', null, 'card');
@@ -115,7 +146,56 @@ function facts(card, pairs) {
   }
   card.append(dl);
 }
-function render(data, fecha) {
+let refreshDay;
+window.addEventListener('popstate', () => refreshDay?.());
+
+function dayPicker(view, data) {
+  const picker = view.querySelector('.day-picker');
+  const card = view.querySelector('.today-card');
+  const notice = view.querySelector('.day-notice');
+  const title = view.querySelector('#today-title');
+  const date = view.querySelector('.today-date');
+  const content = view.querySelector('.day-content');
+  const auto = view.querySelector('.day-auto');
+  const buttons = new Map();
+  function navigate(fecha) {
+    const url = new URL(location.href);
+    if (fecha) url.searchParams.set('fecha', fecha);
+    else url.searchParams.delete('fecha');
+    if (url.href !== location.href) history.pushState(null, '', url.href);
+    refreshDay();
+  }
+  for (const day of data.dias) {
+    const button = el('button', null, 'day-choice');
+    button.type = 'button';
+    button.setAttribute('aria-controls', 'day-card');
+    const label = `${weekdayFormat.format(dateOf(day.fecha))} ${dateLabel(day.fecha)}`;
+    button.append(timeEl(day.fecha, label), el('span', day.tipo));
+    button.addEventListener('click', () => navigate(day.fecha));
+    picker.append(button);
+    buttons.set(day.fecha, button);
+  }
+  view.querySelector('.days').hidden = !buttons.size;
+  auto.addEventListener('click', () => navigate(null));
+  refreshDay = () => {
+    const { dia, hoy, dentro, manual } = selectDay(data, location.search);
+    const fecha = dia?.fecha ?? hoy;
+    const isToday = dentro && fecha === hoy;
+    for (const [key, button] of buttons) button.setAttribute('aria-pressed', String(key === dia?.fecha));
+    auto.setAttribute('aria-pressed', String(!manual));
+    notice.hidden = dentro || manual;
+    card.hidden = !dia && !dentro;
+    title.textContent = isToday ? 'Hoy' : 'Plan del día';
+    date.replaceChildren(timeEl(fecha, dateLabel(fecha)));
+    if (dia) date.append(` · ${dia.tipo}`);
+    content.replaceChildren();
+    daySections(content, dia, isToday ? data.hotel : null, dia ? data.reservas.filter(item => item.fecha === fecha) : []);
+    if (!content.childElementCount) content.append(el('p', 'No hay detalles para este día.'));
+  };
+  refreshDay();
+}
+
+function render(data) {
   const view = $('#trip-view').content.cloneNode(true);
   const group = view.querySelector('.group');
   if (data.grupo) { group.textContent = data.grupo; group.hidden = false; }
@@ -124,24 +204,7 @@ function render(data, fecha) {
   const dates = new Intl.DateTimeFormat('es-ES', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
   chips.append(el('li', dates.formatRange(from, to)));
   if (data.personas) chips.append(el('li', `${data.personas} ${data.personas === 1 ? 'persona' : 'personas'}`));
-  const { dentro, activo } = itinerary(data, fecha);
-  if (dentro) {
-    const today = view.querySelector('.today-card');
-    today.hidden = false;
-    const date = view.querySelector('.today-date');
-    date.append(timeEl(fecha, dateLabel(fecha)));
-    if (activo) date.append(` · ${activo.tipo}`);
-    daySections(today, activo, data.hotel);
-  } else {
-    const notice = view.querySelector('.day-notice');
-    notice.textContent = 'Fuera de las fechas del viaje. Aquí tienes la ficha completa.';
-    notice.hidden = false;
-  }
-  if (data.dias.length) {
-    view.querySelector('.days').hidden = false;
-    const timeline = view.querySelector('.timeline');
-    for (const day of data.dias) timeline.append(dayCard(day, dentro));
-  }
+  dayPicker(view, data);
 
   const cards = view.querySelector('.cards');
   if (data.vuelos.length) {
@@ -154,21 +217,29 @@ function render(data, fecha) {
     }
   }
   if (data.hotel) {
-    const { nombre, direccion, noches } = data.hotel;
-    facts(infoCard(cards, 'Hotel', 'hotel'), [['Nombre', nombre], ['Dirección', direccion], ['Noches', noches?.toString() ?? null]]);
+    const { nombre, direccion, noches, fecha_entrada, fecha_salida, hora_entrada, hora_salida } = data.hotel;
+    facts(infoCard(cards, 'Hotel', 'hotel'), [['Nombre', nombre], ['Dirección', addressLine(direccion)], ['Noches', noches?.toString() ?? null],
+      ['Entrada', dateAndTime(fecha_entrada, hora_entrada)], ['Salida', dateAndTime(fecha_salida, hora_salida)]]);
   }
   if (data.parking) {
-    const { ubicacion, entrega, recogida } = data.parking;
+    const { ubicacion, direccion, entrega, recogida, fecha_entrega, fecha_recogida } = data.parking;
     const card = infoCard(cards, 'Parking · T4', 'parking');
-    facts(card, [['Ubicación', ubicacion], ['Entrega', entrega && timeEl(entrega)], ['Recogida', recogida && timeEl(recogida)]]);
+    facts(card, [['Ubicación', ubicacion], ['Dirección', addressLine(direccion)],
+      ['Entrega', dateAndTime(fecha_entrega, entrega)], ['Recogida', dateAndTime(fecha_recogida, recogida)]]);
     if (entrega || recogida) card.append(el('p', 'Horas locales de la T4.'));
     card.append(el('p', 'Acuérdate de llevar el QR.'));
+  }
+  const otherReservations = data.reservas.filter(item => !data.dias.some(day => day.fecha === item.fecha));
+  if (otherReservations.length) {
+    const ul = el('ul', null, 'schedule');
+    ul.append(...otherReservations.map(scheduleItem));
+    infoCard(cards, 'Reservas', 'reservas').append(ul);
   }
   if (data.util) {
     const { diferencia, amanecer, atardecer, entradas } = data.util;
     const card = infoCard(cards, 'Útiles', 'util'), ul = el('ul');
     if (diferencia) {
-      const hours = madridDifference(dentro ? fecha : data.inicio);
+      const hours = madridDifference(data.inicio);
       ul.append(el('li', hours === 0 ? 'Lisboa y Madrid tienen la misma hora.' :
         `Lisboa: ${Math.abs(hours)} ${Math.abs(hours) === 1 ? 'hora' : 'horas'} ${hours > 0 ? 'menos' : 'más'} que Madrid.`));
     }
@@ -186,6 +257,7 @@ function render(data, fecha) {
 }
 
 function showGate(message) {
+  refreshDay = null;
   app.hidden = true;
   app.replaceChildren();
   gate.hidden = false;
@@ -216,7 +288,7 @@ async function syncSession(force = false) {
     if (request.signal.aborted || session !== currentSession()) return;
     pending = null;
     if (result.kind !== 'ready') { showGate(readMessages[result.kind]); return; }
-    render(result.data, effectiveDate(location.search));
+    render(result.data);
     app.hidden = false;
     gate.hidden = true;
     signOut.hidden = session === casaSession;
