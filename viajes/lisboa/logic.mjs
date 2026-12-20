@@ -33,7 +33,16 @@ const blocked = /(?:[\p{Sc}@<>]|\b(?:https?|ftps?|mailto|data|javascript|file|te
 const reference = /\b(?:referencia|ref\.?|c[oó]digo|id|n[uú]m(?:ero)?\.?|n[.o°]+)\s+(?:de\s+(?:la\s+)?)?reserva\b|\breservas?\s+(?:n[uú]m(?:ero)?\.?|n[.o°]+|c[oó]digo|ref(?:erencia)?\.?|id)(?=\s|:|\d|$)|\b(?:reservas?|referencia|ref\.?)\s*[:.#º°-]?\s*\d{3,}\b/u;
 const labelledCode = /\b(?:[Rr]eservas?|RESERVAS?)\s*:?\s*[A-Z0-9]{5,8}\b/u;
 const amount = /\d\s*(?:eur|usd|gbp)\b|\b(?:eur|usd|gbp)\s*\d|\b\d{1,3}(?:[ .]\d{3})+\b/u;
-const plate = /(?:\b\d{4}[ -]?[a-z]{3}\b|\b[a-z]{1,2}[ -]?\d{4}[ -]?[a-z]{1,2}\b|\b(?:[a-z]{2}[ -]?\d{2}[ -]?(?:[a-z]{2}|\d{2})|\d{2}[ -]?[a-z]{2}[ -]?\d{2}|\d{2}[ -]?\d{2}[ -]?[a-z]{2})\b)/u;
+const plate = /(?=(\b(?:\d{4}[ -]?[a-z]{3}|[a-z]{1,2}[ -]?\d{4}[ -]?[a-z]{1,2}|[a-z]{2}[ -]?\d{2}[ -]?(?:[a-z]{2}|\d{2})|\d{2}[ -]?[a-z]{2}[ -]?\d{2}|\d{2}[ -]?\d{2}[ -]?[a-z]{2})\b))/giu;
+const proseDate = /(?<![\p{L}\p{M}\d-])(?:[Ee]l (?:0?[1-9]|[12]\d|3[01]) (?:de(?= (?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)(?![\p{L}\p{M}\d-]))|es(?= festivo(?![\p{L}\p{M}\d-])))|(?:de|en|(?<=^|[.!?] )En) [12]\d{3})(?![\p{L}\p{M}\d-])/gu;
+function hasPlate(value) {
+  const prose = new Map(Array.from(value.matchAll(proseDate), match => [match.index, match[0]]));
+  // Exime solo la coincidencia exacta: el detector sigue viendo matrículas solapadas o contiguas.
+  for (const match of value.matchAll(plate)) {
+    if (prose.get(match.index) !== match[1]) return true;
+  }
+  return false;
+}
 const allowed = /^[\p{L}\p{M}\d .,;:·'’()ºª–&/\-~°%→«»¡!¿?]+$/u;
 const time = value => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(value) ? value : null;
 const code = (value, regex) => typeof value === 'string' && regex.test(value) ? value : null;
@@ -43,9 +52,10 @@ function text(value, limit = 100) {
   if (typeof value !== 'string' || value.length > limit || /[\p{Cc}\p{Cf}]/u.test(value)) return null;
   const clean = value.normalize('NFKC').trim();
   // No confundir un código de vuelo permitido en texto con una matrícula.
-  const suspect = clean.replace(/\b[A-Z0-9]+\b/gu, word => safeTextFlight.test(word) ? 'vuelo' : word).toLocaleLowerCase('es');
+  const plateText = clean.replace(/\b[A-Z0-9]+\b/gu, word => safeTextFlight.test(word) ? 'vuelo' : word);
+  const suspect = plateText.toLocaleLowerCase('es');
   const suspicious = suspect.match(/\b[a-z0-9]{5,}\b/gu)?.some(word => /[a-z]/u.test(word) && /\d/u.test(word));
-  return clean && clean.length <= limit && allowed.test(clean) && ![blocked, reference, amount, plate].some(rule => rule.test(suspect)) && !labelledCode.test(clean) && !suspicious ? clean : null;
+  return clean && clean.length <= limit && allowed.test(clean) && ![blocked, reference, amount].some(rule => rule.test(suspect)) && !hasPlate(plateText) && !labelledCode.test(clean) && !suspicious ? clean : null;
 }
 
 function address(value) {
@@ -65,7 +75,7 @@ function tripDate(value, inicio, fin) {
 
 function place(value) {
   const nombre = text(value?.nombre);
-  const descripcion = text(value?.descripcion, 400);
+  const descripcion = text(value?.descripcion, 800);
   const direccion = address(value?.direccion);
   return nombre || descripcion || direccion ? { nombre, descripcion, direccion } : null;
 }

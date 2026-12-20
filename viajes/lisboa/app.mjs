@@ -1,4 +1,4 @@
-import { mapsHref, madridDifference, readLisboaDocument, selectDay, sortSchedule } from './logic.mjs?v=20261220f';
+import { mapsHref, madridDifference, readLisboaDocument, selectDay, sortSchedule } from './logic.mjs?v=20261220g';
 import { createViajesGoogle } from '../google-access.mjs?v=20261220e';
 
 const $ = selector => document.querySelector(selector);

@@ -162,6 +162,27 @@ test('permite CP, vuelos y notas logísticas sin códigos de reserva', () => {
   assert.equal(selectLisboa(payload({ hotel: { direccion: 'Calle de Ejemplo 1, 28042' } })).hotel.direccion, 'Calle de Ejemplo 1, 28042');
 });
 
+test('fechas y años en prosa se conservan literalmente', () => {
+  const frases = ['el 20 de diciembre', 'el 25 es festivo', 'de 1755', 'en 1389', 'en 1497', 'en 1834',
+    'Abre el 20 de diciembre. El 25 es festivo.', 'La torre de 1755 quedó en ruinas. En 1834 volvió a abrir.'];
+  const [{ plan, tiempo, lugar }] = selectLisboa(payload({ dias: [{ ...dias[1],
+    plan: frases, tiempo: frases[6], lugar: { descripcion: frases[7] }
+  }] })).dias;
+  assert.deepEqual(plan, frases);
+  assert.equal(tiempo, frases[6]);
+  assert.equal(lugar[0].descripcion, frases[7]);
+});
+
+test('las fechas no blanquean matrículas, ni siquiera si comparten el año', () => {
+  const plan = ['1234 BCD', '1234bcd', '1234-bcd', 'M 1234 AB', 'm 1234 ab', 'AB-12-CD', 'ab 12 cd',
+    'AB1234', 'ab 1234', '12-AB-34', '12 34 AB', '1234-AB', 'EL 20 DE', 'el 20 de', 'el 25 es',
+    'el 20 de bcd', 'el 32 de abril', 'el 20 de diciembrebcd', '12 34 el 20 de diciembre',
+    'DE 1755', 'EN 1834', 'Etiqueta En 1834', 'en-1497', 'de 1755 BCD', 'de 1755 bcd', 'en 1497-ab',
+    'el 20 de diciembre y ab 12 cd', 'el 25 es festivo; 1234 BCD', 'El museo reabrió en 1834. 12-AB-34'];
+  const [day] = selectLisboa(payload({ dias: [{ ...dias[1], plan }] })).dias;
+  assert.deepEqual(day.plan, []);
+});
+
 test('el filtro descarta datos privados en los cinco campos del día', () => {
   const privados = ['<b>HTML</b>', 'https://example.test', 'example.test', 'a@example.test', 'mailto:oculto',
     '34,99', '1.300', '10EUR', '£20', '20 €', 'Localizador QWERTY', 'Reserva X12345', 'Reserva: QWERTY',
@@ -239,6 +260,17 @@ test('reservas, lugares y textos tienen límites; los bloques antiguos siguen si
   assert.equal(trip.dias[0].lugar.length, 12);
   assert.deepEqual(trip.dias[0].lugar[0], { nombre: 'Plaza de prueba', descripcion: long, direccion: 'Rua Inventada 6' });
   assert.equal(selectLisboa(payload({ dias: [{ ...dias[1], lugar: long }] })).dias[0].lugar, long);
+});
+
+test('las descripciones largas de lugares se conservan enteras con el mismo filtro', () => {
+  const descripcion = `${'Paseo por una galería de ejemplo. '.repeat(22)}Fin de la visita.`;
+  const [day] = selectLisboa(payload({ dias: [{ ...dias[1], lugar: [
+    { nombre: 'Galería', descripcion },
+    { nombre: 'Sala', descripcion: `${descripcion} Reserva X12345` },
+    { nombre: 'Patio', descripcion: 'a'.repeat(801) }
+  ] }] })).dias;
+  assert.ok(descripcion.length > 718 && descripcion.length <= 800);
+  assert.deepEqual(day.lugar.map(place => place.descripcion), [descripcion, null, null]);
 });
 
 test('Maps usa una sola dirección saneada como parámetro en un origen fijo', () => {
