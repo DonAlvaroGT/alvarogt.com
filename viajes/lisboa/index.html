@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Lisboa · Casa Viajes</title>
+  <link rel="icon" href="/favicon.ico" sizes="32x32" type="image/x-icon">
+  <link rel="stylesheet" href="./lisboa.css">
+</head>
+<body>
+  <div class="shell">
+    <nav class="toolbar" aria-label="Viajes">
+      <a href="/viajes/">← Viajes</a>
+      <button id="sign-out" type="button" hidden>Salir</button>
+    </nav>
+    <main>
+      <section id="gate" class="gate" aria-labelledby="gate-title">
+        <p class="eyebrow">Zona privada</p>
+        <h1 id="gate-title">Casa · Viajes</h1>
+        <p id="status" role="status">Comprobando la sesión…</p>
+        <button id="sign-in" type="button" disabled>Continuar con Google</button>
+        <button id="retry" type="button" hidden>Reintentar</button>
+        <noscript>Activa JavaScript para entrar.</noscript>
+      </section>
+      <div id="app" hidden></div>
+    </main>
+    <footer>Creado por Álvaro GT y sus minions</footer>
+  </div>
+  <template id="trip-view">
+    <header class="hero">
+      <svg class="azulejo" viewBox="0 0 640 240" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+        <defs>
+          <pattern id="tile" width="64" height="64" patternUnits="userSpaceOnUse">
+            <rect x="3" y="3" width="58" height="58" rx="8" fill="#245789"/>
+            <path d="M32 6Q33 29 58 32Q33 34 32 58Q30 34 6 32Q30 30 32 6Z" fill="#4075a2"/>
+            <circle cx="32" cy="32" r="5" fill="#76a0bf"/>
+          </pattern>
+          <linearGradient id="shade"><stop stop-color="#173f70" offset=".40"/><stop stop-color="#173f70" stop-opacity=".12" offset="1"/></linearGradient>
+        </defs>
+        <rect width="640" height="240" fill="url(#tile)"/>
+        <rect width="640" height="240" fill="url(#shade)"/>
+      </svg>
+      <svg class="tram" viewBox="0 0 160 112" role="img" aria-label="Tranvía 28">
+        <path d="M13 18h137M85 18l-7 12 9 9" fill="none" stroke="#d7e9f4" stroke-width="2" stroke-linecap="round"/>
+        <rect x="13" y="39" width="133" height="54" rx="12" fill="#ffce43"/>
+        <path d="M13 70h133v7H13z" fill="#fff5d5"/>
+        <path d="M24 49h17v15H24zm23 0h17v15H47zm23 0h17v15H70zm23 0h17v15H93z" fill="#173f70"/>
+        <rect x="116" y="47" width="23" height="18" rx="3" fill="#173f70"/>
+        <text x="127.5" y="60" text-anchor="middle" fill="white" font-family="system-ui,sans-serif" font-size="11" font-weight="800">28</text>
+        <circle cx="38" cy="94" r="8" fill="#102b50" stroke="#e9f2f7" stroke-width="2"/>
+        <circle cx="120" cy="94" r="8" fill="#102b50" stroke="#e9f2f7" stroke-width="2"/>
+      </svg>
+      <div class="hero-copy">
+        <p class="eyebrow">Cuaderno de viaje · Portugal</p>
+        <h1>Lisboa</h1>
+        <p class="group" hidden></p>
+        <ul class="chips" aria-label="Resumen del viaje"></ul>
+      </div>
+    </header>
+    <div class="trip-content">
+      <section class="days" hidden aria-labelledby="days-title">
+        <h2 id="days-title">Día a día</h2>
+        <p class="time-note">Horas de Lisboa, salvo indicación.</p>
+        <p class="day-notice" hidden></p>
+        <div class="timeline"></div>
+      </section>
+      <div class="cards"></div>
+    </div>
+  </template>
+  <script type="module" src="./app.mjs"></script>
+  <script src="/pie.js?v=20261220" defer></script>
+</body>
+</html>
