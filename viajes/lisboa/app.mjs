@@ -1,5 +1,5 @@
 import { effectiveDate, itinerary, madridDifference, readLisboaDocument } from './logic.mjs?v=20261220c';
-import { createGoogleLogin } from '../../google-login.mjs?v=20261220c';
+import { createGoogleLogin, googlePopupErrorMessage } from '../../google-login.mjs?v=20261220d';
 
 const $ = selector => document.querySelector(selector);
 const gate = $('#gate'), app = $('#app'), status = $('#status');
@@ -11,7 +11,7 @@ const login = createGoogleLogin({
   busy: active => { signIn.disabled = active || !google || !!pending; },
   start: () => { status.textContent = 'Google · entrando…'; },
   timeout: () => { if (!currentSession()) showGate('Google no ha terminado. Revisa la ventana o vuelve a intentarlo.'); },
-  error: () => { if (!currentSession()) showGate('No se ha podido iniciar sesión con Google.'); }
+  error: reason => { if (!currentSession()) showGate(googlePopupErrorMessage(reason)); }
 });
 
 function parentOk() {

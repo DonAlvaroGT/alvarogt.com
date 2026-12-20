@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGoogleLogin } from '../google-login.mjs';
+import { createGoogleLogin, googlePopupErrorMessage } from '../google-login.mjs';
 
 function fixture(timeoutMs = 60_000) {
   const events = [];
@@ -42,4 +42,23 @@ test('al volver del redirect o recibir sesión, el intento anterior ya no modifi
   fail(new Error('tardío'));
   await old;
   assert.deepEqual(events, [true, 'entrando', false]);
+});
+
+test('si el navegador integrado bloquea la ventana, Google explica cómo salir sin intentar un redirect', async () => {
+  const events = [];
+  const login = createGoogleLogin({
+    busy: active => events.push(active),
+    start: () => events.push('entrando'),
+    timeout: () => assert.fail('el bloqueo es inmediato'),
+    error: reason => events.push(googlePopupErrorMessage(reason))
+  });
+  await login.run(async () => { throw { code: 'auth/popup-blocked' }; });
+  assert.deepEqual(events, [true, 'entrando',
+    'Este navegador ha bloqueado la ventana de Google. Abre esta página en Safari o Chrome y vuelve a intentarlo.', false]);
+});
+
+test('cerrar Google permite reintentar sin diagnosticar un bloqueo; otros errores no exponen detalles', () => {
+  assert.equal(googlePopupErrorMessage({ code: 'auth/popup-closed-by-user' }),
+    'Se ha cerrado la ventana de Google. Puedes volver a intentarlo.');
+  assert.equal(googlePopupErrorMessage({ message: 'datos internos' }), 'No se ha podido iniciar sesión con Google.');
 });
