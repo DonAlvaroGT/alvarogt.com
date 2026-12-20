@@ -24,36 +24,59 @@ export function effectiveDate(search, now = new Date()) {
 }
 
 // Defensa adicional, no sustituye la revisión de la ficha antes de subirla.
-const blocked = /(?:[\p{Sc}@<>]|\bhttps?:|\bwww\.|\b(?:euros?|eur|precios?|importes?|localizador(?:es)?|reservas?|compras?|confirmaci[oó]n|qr|cvc|iban|contraseñas?|veh[ií]culos?|coches?|modelos?|matr[ií]culas?|movilidad|silla de ruedas|discapacidad|andador|muletas|minusval[ií]a)\b|\d{5,}|\b\d+[,.]\d{2}\b)/u;
-const allowed = /^[\p{L}\p{M}\d .,;:·'’()ºª–&/\-]+$/u;
+const blocked = /(?:[\p{Sc}@<>]|\b(?:https?|ftps?|mailto|data|javascript|file|tel):|\/\/|[\p{L}\d-]+\.[\p{L}]{2,}|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:euros?|eur|usd|gbp|d[oó]lares?|libras?|precios?|importes?|costes?|localizador(?:es)?|compras?|confirmaci[oó]n|pnr|qr|cvc|iban|contraseñas?|modelos?|matr[ií]culas?|movilidad|pmr|sillas? de ruedas|discapacidad|andador(?:es)?|muletas|minusval[ií]a)\b|\d{6,}|\b\d+[,.]\d{2}\b)/u;
+const reference = /\b(?:referencia|ref\.?|c[oó]digo|id|n[uú]m(?:ero)?\.?|n[.o°]+)\s+(?:de\s+(?:la\s+)?)?reserva\b|\breservas?\s+(?:n[uú]m(?:ero)?\.?|n[.o°]+|c[oó]digo|ref(?:erencia)?\.?|id)(?=\s|:|\d|$)|\b(?:reservas?|referencia|ref\.?)\s*[:.#º°-]?\s*\d{3,}\b/u;
+const labelledCode = /\b(?:[Rr]eservas?|RESERVAS?)\s*:?\s*[A-Z0-9]{5,8}\b/u;
+const amount = /\d\s*(?:eur|usd|gbp)\b|\b(?:eur|usd|gbp)\s*\d|\b\d{1,3}(?:[ .]\d{3})+\b/u;
+const plate = /(?:\b\d{4}[ -]?[a-z]{3}\b|\b[a-z]{1,2}[ -]?\d{4}[ -]?[a-z]{1,2}\b|\b(?:[a-z]{2}[ -]?\d{2}[ -]?(?:[a-z]{2}|\d{2})|\d{2}[ -]?[a-z]{2}[ -]?\d{2}|\d{2}[ -]?\d{2}[ -]?[a-z]{2})\b)/u;
+const allowed = /^[\p{L}\p{M}\d .,;:·'’()ºª–&/\-~°%→«»¡!¿?]+$/u;
+const time = value => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(value) ? value : null;
+const code = (value, regex) => typeof value === 'string' && regex.test(value) ? value : null;
+const flightCode = /^(?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\d{1,4}[A-Z]?$/u;
+const safeTextFlight = /^IB\d{1,4}$/u;
 function text(value, limit = 100) {
   if (typeof value !== 'string' || value.length > limit || /[\p{Cc}\p{Cf}]/u.test(value)) return null;
   const clean = value.normalize('NFKC').trim();
-  const lower = clean.toLocaleLowerCase('es');
-  const suspicious = clean.match(/\b[A-Z0-9]{5,}\b/giu)?.some(word => /\d/u.test(word));
-  return clean && allowed.test(clean) && !blocked.test(lower) && !suspicious ? clean : null;
+  // No confundir un código de vuelo permitido en texto con una matrícula.
+  const suspect = clean.replace(/\b[A-Z0-9]+\b/gu, word => safeTextFlight.test(word) ? 'vuelo' : word).toLocaleLowerCase('es');
+  const suspicious = suspect.match(/\b[a-z0-9]{5,}\b/gu)?.some(word => /[a-z]/u.test(word) && /\d/u.test(word));
+  return clean && allowed.test(clean) && ![blocked, reference, amount, plate].some(rule => rule.test(suspect)) && !labelledCode.test(clean) && !suspicious ? clean : null;
 }
-const time = value => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(value) ? value : null;
-const code = (value, regex) => typeof value === 'string' && regex.test(value) ? value : null;
+
+function schedule(item, actividad = text(item?.actividad, 180)) {
+  if (!object(item) || !actividad || (item.zona !== undefined && !zones.has(item.zona))) return null;
+  const hora = time(item.hora);
+  return hora ? { actividad, hora, zona: item.zona === 'madrid' ? zones.get('madrid') : null } : null;
+}
 
 function day(value, inicio, fin) {
   if (!object(value)) return null;
   const fecha = validDate(value.fecha);
   const tipo = kinds.get(value.tipo);
   if (!fecha || fecha < inicio || fecha > fin || !tipo) return null;
-  const plan = list(value.plan, 24).flatMap(item => {
-    if (!object(item)) return [];
-    const actividad = text(item.actividad, 180);
+  const legacy = !Array.isArray(value.horarios);
+  const horarios = list(value.horarios, 24).map(item => schedule(item)).filter(Boolean);
+  const plan = list(typeof value.plan === 'string' ? [value.plan] : value.plan, 24).flatMap(item => {
+    const actividad = text(object(item) ? item.actividad : item, 180);
     if (!actividad) return [];
-    const hora = item.zona === undefined || zones.has(item.zona) ? time(item.hora) : null;
-    return [{ actividad, hora, zona: hora && item.zona === 'madrid' ? zones.get('madrid') : null }];
+    const timed = legacy && schedule(item, actividad);
+    if (timed) { horarios.push(timed); return []; }
+    return [actividad];
   });
-  return { fecha, tipo, plan };
+  if (horarios.length > 1) {
+    const offset = madridDifference(fecha) * 60;
+    const lisbonMinutes = ({ hora, zona }) => {
+      const [h, m] = hora.split(':').map(Number);
+      return h * 60 + m - (zona ? offset : 0);
+    };
+    horarios.sort((a, b) => lisbonMinutes(a) - lisbonMinutes(b));
+  }
+  return { fecha, tipo, plan, horarios, tiempo: text(value.tiempo, 180), lugar: text(value.lugar, 180), manana: text(value.manana, 180) };
 }
 
 function flight(value) {
   if (!object(value)) return null;
-  const codigo = code(value.codigo, /^(?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\d{1,4}[A-Z]?$/u);
+  const codigo = code(value.codigo, flightCode);
   const leg = part => {
     const aeropuerto = code(part?.aeropuerto, /^[A-Z]{3}$/u);
     const hora = time(part?.hora);
@@ -101,7 +124,7 @@ export function selectLisboa(payload) {
 export function itinerary(trip, fecha) {
   const dentro = fecha >= trip.inicio && fecha <= trip.fin;
   const activo = dentro ? trip.dias.find(day => day.fecha === fecha) ?? null : null;
-  return { dentro, activo, otros: trip.dias.filter(day => day !== activo) };
+  return { dentro, activo };
 }
 
 export function madridDifference(fecha) {

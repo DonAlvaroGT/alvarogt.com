@@ -1,4 +1,4 @@
-import { effectiveDate, itinerary, madridDifference, selectLisboa } from './logic.mjs';
+import { effectiveDate, itinerary, madridDifference, selectLisboa } from './logic.mjs?v=20261220a';
 
 const $ = selector => document.querySelector(selector);
 const gate = $('#gate'), app = $('#app'), status = $('#status');
@@ -45,27 +45,45 @@ function timeEl(value, label = value) {
   node.dateTime = value;
   return node;
 }
-function planList(day, card) {
-  if (!day.plan.length) return;
-  const ul = el('ul', null, 'plan');
-  for (const { hora, zona, actividad } of day.plan) {
-    const item = el('li');
-    if (hora) item.append(timeEl(hora, zona ? `${hora} (${zona})` : hora));
-    item.append(actividad);
-    ul.append(item);
-  }
-  card.append(ul);
+function daySection(card, title, field, content) {
+  const section = el('section', null, 'day-section');
+  section.dataset.field = field;
+  section.append(el('h3', title), content);
+  card.append(section);
 }
-function dayCard(day, active, collapsed) {
-  const card = el(collapsed ? 'details' : 'article', null, active ? 'day active' : 'day');
+function daySections(card, day, hotel) {
+  if (day?.plan.length || hotel) {
+    const plan = el('div');
+    if (day?.plan.length) {
+      const ul = el('ul');
+      ul.append(...day.plan.map(actividad => el('li', actividad)));
+      plan.append(ul);
+    }
+    if (hotel) facts(plan, [['Hotel', hotel.nombre], ['Dirección del hotel', hotel.direccion], ['Noches', hotel.noches?.toString() ?? null]]);
+    daySection(card, day?.plan.length ? 'Plan' : 'Hotel', 'plan', plan);
+  }
+  if (day?.horarios.length) {
+    const ul = el('ul', null, 'schedule');
+    for (const { hora, zona, actividad } of day.horarios) {
+      const item = el('li');
+      item.append(timeEl(hora, zona ? `${hora} (${zona})` : hora), ' ', actividad);
+      ul.append(item);
+    }
+    daySection(card, 'Horarios', 'horarios', ul);
+  }
+  for (const [field, title] of [['tiempo', 'Tiempo'], ['lugar', 'Qué hay en el lugar'], ['manana', 'Mañana']]) {
+    if (day?.[field]) daySection(card, title, field, el('p', day[field]));
+  }
+}
+function dayCard(day, collapsed) {
+  const card = el(collapsed ? 'details' : 'article', null, 'day');
   const heading = el(collapsed ? 'summary' : 'h3', null, 'day-heading');
-  if (active) heading.append(el('span', 'Día seleccionado', 'today'));
   heading.append(el('span', day.tipo, 'day-title'));
   const date = timeEl(day.fecha, dateLabel(day.fecha));
   date.className = 'day-date';
   heading.append(' ', date);
   card.append(heading);
-  planList(day, card);
+  daySections(card, day);
   return card;
 }
 function infoCard(cards, title, name) {
@@ -95,20 +113,23 @@ function render(data, fecha) {
   const dates = new Intl.DateTimeFormat('es-ES', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
   chips.append(el('li', dates.formatRange(from, to)));
   if (data.personas) chips.append(el('li', `${data.personas} ${data.personas === 1 ? 'persona' : 'personas'}`));
-  if (data.hotel?.nombre) chips.append(el('li', data.hotel.nombre, 'hotel-chip'));
-
-  const { dentro, activo, otros } = itinerary(data, fecha);
-  if (!dentro || (data.dias.length && !activo)) {
+  const { dentro, activo } = itinerary(data, fecha);
+  if (dentro) {
+    const today = view.querySelector('.today-card');
+    today.hidden = false;
+    const date = view.querySelector('.today-date');
+    date.append(timeEl(fecha, dateLabel(fecha)));
+    if (activo) date.append(` · ${activo.tipo}`);
+    daySections(today, activo, data.hotel);
+  } else {
     const notice = view.querySelector('.day-notice');
-    notice.textContent = !dentro ? 'Fuera de las fechas del viaje. Aquí tienes la ficha completa.' : 'No hay plan para el día seleccionado.';
+    notice.textContent = 'Fuera de las fechas del viaje. Aquí tienes la ficha completa.';
     notice.hidden = false;
-    if (!data.dias.length) view.querySelector('.trip-content').prepend(notice);
   }
   if (data.dias.length) {
     view.querySelector('.days').hidden = false;
     const timeline = view.querySelector('.timeline');
-    if (activo) timeline.append(dayCard(activo, true, false));
-    for (const day of otros) timeline.append(dayCard(day, false, dentro));
+    for (const day of data.dias) timeline.append(dayCard(day, dentro));
   }
 
   const cards = view.querySelector('.cards');
@@ -209,7 +230,7 @@ async function setup() {
       import('https://www.gstatic.com/firebasejs/12.1.0/firebase-auth.js')
     ]);
     const service = auth.initializeAuth(initializeApp(config), {
-      persistence: auth.inMemoryPersistence, popupRedirectResolver: auth.browserPopupRedirectResolver
+      persistence: auth.browserLocalPersistence, popupRedirectResolver: auth.browserPopupRedirectResolver
     });
     const provider = new auth.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });

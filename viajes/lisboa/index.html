@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex, nofollow">
   <title>Lisboa · Casa Viajes</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32" type="image/x-icon">
-  <link rel="stylesheet" href="./lisboa.css">
+  <link rel="stylesheet" href="./lisboa.css?v=20261220a">
 </head>
 <body>
   <div class="shell">
@@ -59,16 +59,20 @@
       </div>
     </header>
     <div class="trip-content">
+      <section class="card today-card" hidden aria-labelledby="today-title">
+        <h2 id="today-title">Hoy</h2>
+        <p class="today-date"></p>
+      </section>
+      <p class="day-notice" hidden></p>
       <section class="days" hidden aria-labelledby="days-title">
         <h2 id="days-title">Día a día</h2>
         <p class="time-note">Horas de Lisboa, salvo indicación.</p>
-        <p class="day-notice" hidden></p>
         <div class="timeline"></div>
       </section>
       <div class="cards"></div>
     </div>
   </template>
-  <script type="module" src="./app.mjs"></script>
+  <script type="module" src="./app.mjs?v=20261220a"></script>
   <script src="/pie.js?v=20261220" defer></script>
 </body>
 </html>
