@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex,nofollow">
   <title>Viajes · Álvaro GT</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32" type="image/x-icon">
-  <!-- viajes-build: 20261016h -->
+  <!-- viajes-build: 20261220e -->
   <style>
     :root {
       color-scheme: light;
@@ -204,6 +204,7 @@
       <p>Horas locales. Sin localizadores ni precios.</p>
       <p id="gate-status" role="status">Acceso · comprobando</p>
       <button id="gate-sign-in" class="demo" type="button" disabled>Continuar con Google</button>
+      <a id="google-standalone" href="/viajes/" target="_top" hidden>Abrir Viajes fuera del panel</a>
     </div>
   </section>
 
@@ -263,7 +264,7 @@ import {
   tripsCovering as tripsCoveringFn,
 } from './logic.mjs?v=20261129a';
 import { identifyLisboaTrip, lisboaCardHref } from './lisboa/logic.mjs?v=20261220c';
-import { createGoogleLogin, googlePopupErrorMessage } from '/google-login.mjs?v=20261220d';
+import { createViajesGoogle } from './google-access.mjs?v=20261220e';
 const embedded = (() => { try { return window.parent !== window && window.parent.location.origin === location.origin; } catch { return false; } })();
 if (embedded) document.documentElement.classList.add('embedded');
 const prod = ['alvarogt.com', 'www.alvarogt.com'].includes(location.hostname);
@@ -1116,11 +1117,12 @@ async function setupGoogle() {
       startApp().catch(failLoad);
       return true;
     };
-    const login = createGoogleLogin({
+    const login = createViajesGoogle({
+      auth, service, provider, parentOk: enterFromParent,
       busy: active => { gateSignIn.disabled = signIn.disabled = active; },
-      start: () => setStatus('Google · entrando…'),
-      timeout: () => setStatus('Google no ha terminado. Revisa la ventana o vuelve a intentarlo.'),
-      error: reason => { if (!service.currentUser && !enterFromParent()) setStatus(googlePopupErrorMessage(reason)); }
+      status: setStatus,
+      hasSession: () => !!service.currentUser || parentOk(),
+      standalone: document.querySelector('#google-standalone')
     });
     auth.onAuthStateChanged(service, user => {
       if (!user) {
@@ -1134,11 +1136,12 @@ async function setupGoogle() {
     });
     if (auth.authStateReady) await auth.authStateReady(service);
     if (!service.currentUser) enterFromParent();
-    gateSignIn.disabled = signIn.disabled = false;
-    const openGoogle = () => { if (!enterFromParent()) void login.run(() => auth.signInWithPopup(service, provider)); };
+    await login.restore();
+    const openGoogle = () => { if (!enterFromParent()) void login.open(); };
     signIn.addEventListener('click', openGoogle);
     gateSignIn.addEventListener('click', openGoogle);
     signOut.addEventListener('click', () => auth.signOut(service));
+    gateSignIn.disabled = signIn.disabled = false;
   } catch (e) {
     if (parentOk()) { startApp().catch(failLoad); return; }
     setStatus('Acceso · configuración no disponible');

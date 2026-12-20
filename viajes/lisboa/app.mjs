@@ -1,18 +1,14 @@
 import { effectiveDate, itinerary, madridDifference, readLisboaDocument } from './logic.mjs?v=20261220c';
-import { createGoogleLogin, googlePopupErrorMessage } from '../../google-login.mjs?v=20261220d';
+import { createViajesGoogle } from '../google-access.mjs?v=20261220e';
 
 const $ = selector => document.querySelector(selector);
 const gate = $('#gate'), app = $('#app'), status = $('#status');
 const signIn = $('#sign-in'), signOut = $('#sign-out'), retry = $('#retry');
 const embedded = window.parent !== window;
 const casaSession = Symbol('Casa');
-let project, google, googleUser = null, selectedSession, pending;
-const login = createGoogleLogin({
-  busy: active => { signIn.disabled = active || !google || !!pending; },
-  start: () => { status.textContent = 'Google · entrando…'; },
-  timeout: () => { if (!currentSession()) showGate('Google no ha terminado. Revisa la ventana o vuelve a intentarlo.'); },
-  error: reason => { if (!currentSession()) showGate(googlePopupErrorMessage(reason)); }
-});
+let project, google, login, googleUser = null, selectedSession, pending;
+let googleBusy = true;
+const syncSignInButton = () => { signIn.disabled = googleBusy || !google || !!pending; };
 
 function parentOk() {
   try { return embedded && window.parent.location.origin === location.origin && !!window.parent.__casaAuth?.ok?.(); }
@@ -196,7 +192,7 @@ function showGate(message) {
   status.textContent = message;
   signOut.hidden = !googleUser || parentOk();
   signIn.hidden = parentOk();
-  signIn.disabled = !google || !!pending;
+  syncSignInButton();
   retry.hidden = !project || !currentSession() || !!pending;
 }
 
@@ -211,7 +207,7 @@ async function syncSession(force = false) {
     showGate(google ? 'Sin sesión' : 'Acceso · Google no disponible');
     return;
   }
-  login.reset();
+  login?.reset();
   const request = new AbortController();
   pending = request;
   showGate('Cargando la ficha…');
@@ -248,19 +244,29 @@ async function setup() {
     await auth.setPersistence(service, auth.browserLocalPersistence);
     const provider = new auth.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
-    google = { login: () => auth.signInWithPopup(service, provider), logout: () => auth.signOut(service) };
+    google = { logout: () => auth.signOut(service) };
+    login = createViajesGoogle({
+      auth, service, provider, parentOk,
+      busy: active => { googleBusy = active; syncSignInButton(); },
+      status: text => { status.textContent = text; },
+      hasSession: () => !!currentSession(),
+      standalone: $('#google-standalone')
+    });
     auth.onAuthStateChanged(service, user => {
       googleUser = user;
       if (!currentSession() && selectedSession === null) showGate('Sin sesión');
       else void syncSession();
     });
+    await login.restore();
+    googleBusy = false;
+    syncSignInButton();
   } catch {
     if (!parentOk() || !project) showGate('Acceso · configuración no disponible');
   }
 }
 
 signIn.addEventListener('click', () => {
-  if (google && !pending) void login.run(google.login);
+  if (google && !googleBusy && !pending && !parentOk()) void login.open();
 });
 signOut.addEventListener('click', async () => {
   if (!google) return;
@@ -271,5 +277,7 @@ signOut.addEventListener('click', async () => {
 retry.addEventListener('click', () => void syncSession(true));
 // Casa puede autorizarse o cerrar sesión después de que cargue un iframe precargado.
 if (embedded) setInterval(() => void syncSession(), 1000);
-window.addEventListener('pageshow', event => { if (event.persisted) void syncSession(true); });
+window.addEventListener('pageshow', event => {
+  if (event.persisted && (currentSession() || selectedSession)) void syncSession(true);
+});
 void setup();

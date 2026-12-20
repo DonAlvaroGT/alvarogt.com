@@ -4,6 +4,7 @@ from pathlib import Path
 
 HTML = (Path(__file__).resolve().parent / "index.html").read_text(encoding="utf-8")
 LOGIC = (Path(__file__).resolve().parent / "logic.mjs").read_text(encoding="utf-8")
+GOOGLE = (Path(__file__).resolve().parent / "google-access.mjs").read_text(encoding="utf-8")
 SRC = HTML + "\n" + LOGIC
 
 
@@ -28,7 +29,8 @@ class ViajesEmbeddedTests(unittest.TestCase):
         self.assertNotIn("setAppBadge", HTML)
 
     def test_standalone_google_still_there(self):
-        self.assertIn("signInWithPopup", HTML)
+        self.assertIn("createViajesGoogle", HTML)
+        self.assertIn("signInWithPopup", GOOGLE)
         self.assertIn('id="gate"', HTML)
         self.assertIn('id="google-sign-in"', HTML)
         self.assertNotIn("run.app", HTML)
@@ -161,7 +163,7 @@ class ViajesEmbeddedTests(unittest.TestCase):
             HTML,
         )
         self.assertIn("Creado por Álvaro GT y sus minions", HTML)
-        self.assertIn("viajes-build: 20261016h", HTML)
+        self.assertRegex(HTML, r"<!-- viajes-build: \d{8}[a-z] -->")
         self.assertIn("function calQuienColor", HTML)
         self.assertIn("quien === 'Gugus'", HTML)
         cal = HTML[HTML.index("function calQuienColor") : HTML.index("function monthPairTitle")]
