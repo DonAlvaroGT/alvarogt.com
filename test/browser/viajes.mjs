@@ -105,6 +105,10 @@ async function mobile(t, { role = 'family', parent = false, parentTrip = 'solo-c
   sharedDoc = shared, forecast, timezoneId = 'UTC', counter = null, counterReadError = null } = {}) {
   const context = await browser.newContext({ ...devices['Pixel 7'], serviceWorkers: 'block', timezoneId });
   t.after(() => context.close());
+  // The runner blocks IP traffic. Mock the connection signal independently of the mocked SDK.
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'onLine', { get: () => window.mockOnline !== false });
+  });
   const calls = [], unexpected = [], errors = [];
   const js = (route, body) => route.fulfill({ contentType: 'text/javascript', headers: cors, body });
   const json = (route, status, value) => route.fulfill({ status, headers: cors, json: value });
@@ -400,10 +404,33 @@ test('móvil: Lisboa conserva su URL, fecha y tipos legacy; no permite cambiar d
   assert.deepEqual(calls, ['viajes']);
 });
 
-const natasDoc = (natas = true) => doc(trip('lisboa', 'Lisboa ficticia', { activa: true, extras: { natas } }),
-  trip('india', 'India ficticia', { activa: true, tema: 'india', extras: { natas: true } }),
-  trip('otro', 'Otra ficha', { activa: true, tema: 'lisboa', extras: { natas: true } }));
+const natasDays = [{ fecha: date, plan: 'Paseo de prueba' }];
+const natasDoc = (natas = true) => doc(trip('lisboa', 'Lisboa ficticia', { activa: true, extras: { natas }, dias: natasDays }),
+  trip('india', 'India ficticia', { activa: true, tema: 'india', extras: { natas: true }, dias: natasDays }),
+  trip('otro', 'Otra ficha', { activa: true, tema: 'lisboa', extras: { natas: true }, dias: natasDays }));
 const natasCard = view => view.locator('[data-card="natas"]');
+
+test('natas móvil: justo después del banner y antes del selector y del plan', async t => {
+  const { page } = await mobile(t, { sharedDoc: natasDoc() });
+  for (const url of [guide('lisboa', `&fecha=${date}`), `${origin}${legacy}?fecha=${date}`]) {
+    await page.goto(url);
+    await matchText(page, '.day-content', 'Paseo de prueba');
+    for (const width of [320, 393]) {
+      await page.setViewportSize({ width, height: 900 });
+      const card = natasCard(page);
+      assert.equal(await card.count(), 1);
+      assert.ok(await card.evaluate(node => {
+        const banner = document.querySelector('.hero');
+        const selector = document.querySelector('.day-picker');
+        const plan = document.querySelector('.day-content');
+        const box = el => el.getBoundingClientRect();
+        return banner.nextElementSibling === node.parentElement && node.parentElement.firstElementChild === node &&
+          box(banner).bottom <= box(node).top && box(node).height > 0 && box(node).bottom <= box(selector).top &&
+          box(selector).height > 0 && box(selector).bottom <= box(plan).top && box(plan).height > 0;
+      }), `${new URL(url).pathname} · ${width} px: banner, natas, selector y plan, en ese orden`);
+    }
+  }
+});
 
 test('natas móvil: cuatro etiquetas fijas, suelo cero y ronda en una transacción', async t => {
   const { page } = await mobile(t, { role: 'guest', sharedDoc: natasDoc() });
@@ -461,6 +488,7 @@ test('natas móvil: sin bandera booleana ni en India u otra ficha, tampoco se co
     await page.goto(url);
     await matchText(page, '.hero h1', title);
     assert.equal(await natasCard(page).count(), 0);
+    assert.equal(await page.locator('.hero + .trip-content > .days:first-child').count(), 1);
     assert.equal(await page.evaluate(() => !!window.mockCounterEvents), false);
   }
 });
@@ -475,6 +503,11 @@ test('natas móvil: denegación, regla pendiente, errores de red y reintento sin
   await page.evaluate(() => { window.mockReadError = ''; });
   await retry.tap();
   await matchText(card, '.natas-total', 'Total: 0');
+  await page.evaluate(() => { window.mockOnline = false; window.dispatchEvent(new Event('offline')); });
+  await matchText(card, '.natas-status', 'Sin conexión');
+  assert.ok(await plus.isDisabled());
+  await page.evaluate(() => { window.mockOnline = true; window.dispatchEvent(new Event('online')); });
+  assert.equal(await plus.isEnabled(), true);
   await page.evaluate(() => window.mockCounterSnapshot(null, { fromCache: true }));
   await matchText(card, '.natas-status', 'Sin conexión');
   assert.ok(await plus.isDisabled());
