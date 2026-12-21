@@ -33,7 +33,7 @@ const blocked = /(?:[\p{Sc}@<>]|\b(?:https?|ftps?|mailto|data|javascript|file|te
 const reference = /\b(?:referencia|ref\.?|c[oó]digo|id|n[uú]m(?:ero)?\.?|n[.o°]+)\s+(?:de\s+(?:la\s+)?)?reserva\b|\breservas?\s+(?:n[uú]m(?:ero)?\.?|n[.o°]+|c[oó]digo|ref(?:erencia)?\.?|id)(?=\s|:|\d|$)|\b(?:reservas?|referencia|ref\.?)\s*[:.#º°-]?\s*\d{3,}\b/u;
 const labelledCode = /\b(?:[Rr]eservas?|RESERVAS?)\s*:?\s*[A-Z0-9]{5,8}\b/u;
 // Currency/amount words can also be attached directly to the figure.
-const moneyWords = 'euros?|eur|usd|gbp|d[oó]lares?|libras?|precios?|importes?|costes?';
+const moneyWords = 'euros?|eur|usd|gbp|d[oó]lares?|libras?|precios?|importes?|costes?|rupias?|inr|pagos?|cuesta|tarifas?';
 const amount = new RegExp(String.raw`\d\s*(?:${moneyWords})\b|\b(?:${moneyWords})\s*\d`, 'u');
 const plate = /(?=(\b(?:\d{4}[ -]?[a-z]{3}|[a-z]{1,2}[ -]?\d{4}[ -]?[a-z]{1,2}|[a-z]{2}[ -]?\d{2}[ -]?(?:[a-z]{2}|\d{2})|\d{2}[ -]?[a-z]{2}[ -]?\d{2}|\d{2}[ -]?\d{2}[ -]?[a-z]{2})\b))/giu;
 const proseDate = /(?<![\p{L}\p{M}\d-])(?:[Ee]l (?:0?[1-9]|[12]\d|3[01]) (?:de(?= (?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)(?![\p{L}\p{M}\d-]))|es(?= festivo(?![\p{L}\p{M}\d-])))|(?:de|en|(?<=^|[.!?] )En) [12]\d{3})(?![\p{L}\p{M}\d-])/gu;
@@ -50,14 +50,8 @@ const time = value => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/
 const code = (value, regex) => typeof value === 'string' && regex.test(value) ? value : null;
 const flightCode = /^(?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\d{1,4}[A-Z]?$/u;
 const legacyTextFlight = /^IB\d{1,4}$/u;
-const bareTextFlights = new Set(['EY0018', 'AI2475', '6E2134']);
-const flightLabel = /\b(?:vuelos?|flight)(?:\s*[:–-]\s*|\s+)$/iu;
+const flightLabel = /(?<![\p{L}\p{M}\p{N}])vuelo(?:\s*[:–-]\s*|\s+)$/iu;
 const sensitiveCodeContext = /\b(?:reservas?|referencias?|ref|booking|c[oó]digos?(?!\s+del?\s+vuelos?\b)|veh[ií]culos?|coches?|placas?)\b/u;
-function safeTextFlight(word, prefix, inDayProse) {
-  // An unlabelled IATA-shaped word can also be a plate or booking reference.
-  return flightCode.test(word) && (legacyTextFlight.test(word) ||
-    (inDayProse && (bareTextFlights.has(word) || flightLabel.test(prefix))));
-}
 function text(value, limit = 100, inDayProse = false) {
   if (typeof value !== 'string' || value.length > limit || /[\p{Cc}\p{Cf}]/u.test(value)) return null;
   const clean = value.normalize('NFKC').trim();
@@ -66,7 +60,10 @@ function text(value, limit = 100, inDayProse = false) {
   if ([blocked, reference, amount].some(rule => rule.test(suspect)) || labelledCode.test(clean)) return null;
   const flights = new Map();
   for (const { 0: word, index } of clean.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
-    if (safeTextFlight(word, clean.slice(0, index), inDayProse)) flights.set(index, word);
+    if (!flightCode.test(word)) continue;
+    // Exige etiqueta incluso para los códigos demasiado cortos para el filtro alfanumérico.
+    if (!legacyTextFlight.test(word) && !(inDayProse && flightLabel.test(clean.slice(0, index)))) return null;
+    flights.set(index, word);
   }
   if ((flights.size && sensitiveCodeContext.test(suspect)) || hasPlate(clean, flights)) return null;
   // Lowercasing can change the length of the prefix (e.g. İ → i + dot).

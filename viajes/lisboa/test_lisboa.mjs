@@ -287,10 +287,10 @@ test('el ejemplo ficticio del contrato de Sincro conserva todos sus campos en el
 
 test('los ejemplos del contrato de Sincro coinciden con la puntuación y los patrones del lector', () => {
   const aceptados = ['«Visita» – patio', 'Mañana: desayuno en el hotel', 'Tarde-noche', 'Después', 'Mediodía', 'Tarde',
-    '25–28 de diciembre', 'el 25 de diciembre', '28042', 'IB535', 'IB1234', 'ZZ17'];
+    '25–28 de diciembre', 'el 25 de diciembre', '28042', 'IB535', 'IB1234', 'Vuelo ZZ17'];
   const rechazados = ['"Visita"', '“Visita”', 'Visita — patio', 'Visita + patio', 'Visita * patio', '[Visita]', '# Visita',
     'Visita\nPatio', 'Confirmación', 'confirmacion', 'Precio', 'alvarogt.com', '123456', 'AbC123', 'ib535',
-    'del 25 al 28 de diciembre'];
+    'del 25 al 28 de diciembre', 'ZZ17'];
   assert.deepEqual(projectDay({ plan: aceptados }).plan, aceptados);
   assert.deepEqual(projectDay({ plan: rechazados }).plan, []);
 });
