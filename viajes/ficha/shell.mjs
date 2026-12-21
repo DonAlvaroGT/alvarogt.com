@@ -78,7 +78,8 @@ export function mountShell() {
       </div>
     </header>
     <div class="trip-content">
-      <section class="days" hidden aria-labelledby="days-title">
+      <nav class="guide-sections" aria-label="Secciones de la guía" hidden></nav>
+      <section id="dias" class="days" hidden aria-labelledby="days-title">
         <div class="days-heading">
           <h2 id="days-title">Día a día</h2>
           <button class="day-auto" type="button" aria-controls="day-card">Hoy automático</button>
@@ -88,11 +89,20 @@ export function mountShell() {
       </section>
       <p class="day-notice" hidden>Hoy queda fuera de las fechas del viaje.</p>
       <section id="day-card" class="card today-card" hidden aria-labelledby="today-title">
-        <div class="days-heading">
-          <h2 id="today-title">Hoy</h2>
-          <button class="day-share" type="button" hidden>Compartir</button>
-        </div>
-        <p class="today-date" aria-live="polite"></p>
+        <header class="day-header">
+          <div class="days-heading">
+            <h2 id="today-title">Hoy</h2>
+            <button class="day-share" type="button" hidden>Compartir</button>
+          </div>
+          <div class="day-meta">
+            <p class="today-date" aria-live="polite"></p>
+            <p class="day-weather" role="status" hidden></p>
+          </div>
+          <div class="day-steps" role="group" aria-label="Cambiar de día" hidden>
+            <button class="day-prev" type="button" aria-controls="day-card" disabled>Anterior</button>
+            <button class="day-next" type="button" aria-controls="day-card" disabled>Siguiente</button>
+          </div>
+        </header>
         <div class="day-content"></div>
         <p class="share-status" role="status"></p>
       </section>

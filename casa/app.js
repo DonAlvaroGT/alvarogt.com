@@ -1,4 +1,4 @@
-import { camposPlanta, alertaRiego, plantaPrimeraAlerta, ymdMadrid } from '../plantas/logic.mjs?v=20261215c';
+import { camposPlanta, alertaRiego, plantaPrimeraAlerta, ymdMadrid } from '../plantas/logic.mjs?v=20261221';
 import { fetchTiempo } from '../go/tiempo.mjs?v=20261215a';
 import { createGoogleLogin } from '../google-login.mjs?v=20261220c';
 

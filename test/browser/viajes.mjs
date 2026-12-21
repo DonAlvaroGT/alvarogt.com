@@ -34,7 +34,7 @@ const shared = doc(trip('papel', 'Cabecera de papel', {
     dias: [{ fecha: date, tipo: 'llegada', plan: 'Patio de prueba' }, { fecha: next, tipo: 'belem', plan: 'Puente de prueba' }]
   }
 });
-const casa = doc(trip('solo-casa', 'Visita de Casa ficticia', { activa: true, dias: [{ fecha: date, plan: 'Plan de Casa' }] }, { privado: true }),
+const casa = doc(trip('solo-casa', 'Visita de Casa ficticia', { activa: true, dias: [{ fecha: date, plan: 'Plan de Casa' }] }, { privado: true, detalle: '/detalle-ficticio/' }),
   trip('papel', 'Colisión ficticia', { activa: true }, { privado: true }));
 const cors = { 'access-control-allow-origin': origin, 'access-control-allow-headers': 'authorization' };
 const matchText = (root, locator, value) => root.locator(locator).filter({ hasText: value }).waitFor({ state: 'visible', timeout: 5000 });
@@ -118,6 +118,7 @@ async function mobile(t, { role = 'family', parent = false, parentTrip = 'solo-c
     const path = url.pathname;
     if (url.origin === origin) {
       if (path === '/tablon/firebase.public.json') return json(route, 200, { projectId: 'demo-project' });
+      if (path === '/detalle-ficticio/') return route.fulfill({ contentType: 'text/html', body: '<h1>Detalle ficticio</h1>' });
       if (path === '/casa/' && parent) return route.fulfill({ contentType: 'text/html', body: `<!doctype html>
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <script type="module">
@@ -284,6 +285,9 @@ test('móvil: relojes vivos, tiempo por día, vuelo programado y resumen por por
   await page.goto(guide('papel'));
   await matchText(page, '.hero-clocks', /Aquí 21:00.*Destino 00:30/u);
   await matchText(page, '.day-weather', /Ahora 17 °C.*lluvia 0%/u);
+  assert.equal(await page.locator('#day-card .day-weather').count(), 1);
+  assert.equal(await page.locator('#day-card header .today-date + .day-weather[role="status"]').count(), 1);
+  assert.equal(await page.locator('[data-field="tiempo"]').count(), 0);
   const flights = page.locator('#day-card [data-field="vuelos"]');
   assert.match(await flights.innerText(), /ZZ42 · AAA → BBB.*GMT\+5:30[\s\S]*Confirmar en la app[\s\S]*Estar en el aeropuerto[\s\S]*Faltan 30 min/u);
   assert.equal(await flights.getByText('Flightradar24').getAttribute('href'), 'https://www.flightradar24.com/ZZ42');
@@ -488,7 +492,7 @@ test('natas móvil: sin bandera booleana ni en India u otra ficha, tampoco se co
     await page.goto(url);
     await matchText(page, '.hero h1', title);
     assert.equal(await natasCard(page).count(), 0);
-    assert.equal(await page.locator('.hero + .trip-content > .days:first-child').count(), 1);
+    assert.equal(await page.locator('.hero + .trip-content > .guide-sections + .days').count(), 1);
     assert.equal(await page.evaluate(() => !!window.mockCounterEvents), false);
   }
 });
@@ -612,4 +616,214 @@ test('móvil: el Mapa de Familia tampoco consulta el documento de Casa', async t
   await page.locator('#app').waitFor({ state: 'visible', timeout: 5000 });
   assert.deepEqual(await page.evaluate(() => window.mockFirestoreReads), ['casa_json/viajes', 'casa_json/viajes']);
   assert.deepEqual(calls, []);
+});
+
+test('Viajes: Hoy con 0, 1 o varios viajes, CTA solo para guías activas y filtros intactos', async t => {
+  const withPlace = { dias: [{ fecha: date, donde: 'Ciudad ficticia' }], detalle: '/detalle-ficticio/' };
+  const single = trip('papel', 'Cabecera de papel', shared.viajes[0].ficha, withPlace);
+  const off = trip('apagado', 'Ficha apagada', { activa: false }, { quien: 'Otro grupo', detalle: '/detalle-ficticio/' });
+  const scenarios = [[[], []], [[off], []], [[single], ['papel']], [[shared.viajes[0]], ['papel']],
+    [[single, off, shared.viajes[2]], ['lisboa', 'papel']]];
+  for (const [trips, ids] of scenarios) {
+    const { page, calls } = await mobile(t, { sharedDoc: doc(...trips) });
+    await page.goto(`${origin}/viajes/?fecha=${date}`);
+    const today = page.locator('article.day.hoy');
+    await today.waitFor();
+    const ctas = today.getByRole('link', { name: 'Abrir guía →' });
+    assert.deepEqual(await ctas.evaluateAll(links => links.map(link => new URL(link.href).searchParams.get('viaje')).sort()), ids);
+    assert.equal(await page.locator('article.day.manana .guide-cta').count(), 0);
+    assert.equal(await today.locator('.day-trip').count(), trips.length > 1 ? trips.length : 0);
+    for (const width of [320, 393, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.ok(await ctas.evaluateAll(links => links.every(link => {
+        const { width, height } = link.getBoundingClientRect();
+        const style = getComputedStyle(link);
+        return width >= 44 && height >= 44 && link.previousElementSibling?.matches('h3, .trip-hit-title') &&
+          style.backgroundColor === 'rgb(34, 60, 92)' && style.borderTopColor === 'rgb(232, 186, 89)';
+      })));
+    }
+    if (trips.length > 1) {
+      await page.locator('#trip-quien').getByRole('button', { name: 'Otro grupo' }).click();
+      await matchText(page, '#trip-list', 'Ficha apagada');
+      assert.equal(await page.locator('#trip-list article.trip').count(), 1);
+      assert.equal(await page.locator('#trip-list .guide-cta').count(), 0);
+      assert.equal(await page.locator('#trip-list').getByRole('link', { name: 'Abrir detalle →' }).count(), 1);
+      assert.equal(await ctas.count(), 2);
+    }
+    assert.deepEqual(calls, []);
+  }
+});
+
+test('Viajes: tarjeta con guía pulsable, enlace por teclado, detalle y Edición de Casa independientes', async t => {
+  const { page, calls } = await mobile(t, { role: 'casa' });
+  await page.goto(`${origin}/viajes/?fecha=${date}`);
+  const card = page.locator('article.trip').filter({ hasText: 'Visita de Casa ficticia' });
+  const cta = card.getByRole('link', { name: 'Abrir guía →' });
+  const padding = { x: 10, y: 10 };
+  async function backToCard() {
+    await page.goBack();
+    await cta.waitFor();
+    // content-visibility difiere el pintado de la tarjeta y del enlace extendido.
+    await card.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await card.scrollIntoViewIfNeeded();
+    await card.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const point = await card.evaluate((node, { x, y }) => {
+      const { left, top } = node.getBoundingClientRect();
+      return { x: left + node.clientLeft + x, y: top + node.clientTop + y };
+    }, padding);
+    await page.waitForFunction(({ x, y, href }) => document.elementFromPoint(x, y)?.closest('a.guide-cta')?.href === href,
+      { ...point, href: guide('solo-casa') }, { timeout: 5000 });
+  }
+  await cta.waitFor();
+  assert.equal(await card.evaluate(node => getComputedStyle(node).borderInlineStartColor), 'rgb(173, 123, 39)');
+  await card.getByRole('button', { name: 'Editar' }).click();
+  await matchText(page, '#viajes-drawer-title', 'Editar viaje de casa');
+  assert.equal(new URL(page.url()).pathname, '/viajes/');
+  await page.locator('#vf-close').click();
+  await card.getByRole('link', { name: 'Abrir detalle →' }).click();
+  await matchText(page, 'h1', 'Detalle ficticio');
+  await backToCard();
+  await cta.focus();
+  await page.keyboard.press('Enter');
+  await page.waitForURL(guide('solo-casa'));
+  await matchText(page, '.hero h1', 'Visita de Casa ficticia');
+  assert.equal(page.url(), guide('solo-casa'));
+  await backToCard();
+  await card.click({ position: padding });
+  await page.waitForURL(guide('solo-casa'));
+  await matchText(page, '.hero h1', 'Visita de Casa ficticia');
+  assert.equal(page.url(), guide('solo-casa'));
+  assert.ok(calls.includes('viajes_casa'));
+});
+
+const pickerDates = ['2032-04-04', '2032-04-05', '2032-04-07', '2032-04-08', '2032-04-09', '2032-04-10'];
+const guideRoutes = [`${origin}${legacy}`, guide('lisboa')];
+const dayUrl = (url, fecha) => `${url}${url.includes('?') ? '&' : '?'}fecha=${fecha}`;
+
+test('ambas rutas: cuatro días en grid, cinco en tira y controles táctiles a tres anchos', async t => {
+  for (const count of [4, 5]) {
+    const { page } = await mobile(t, { sharedDoc: doc(trip('lisboa', 'Lisboa ficticia', {
+      activa: true, dias: pickerDates.slice(0, count).map(fecha => ({ fecha, plan: 'Plan ficticio' }))
+    }, { fin: pickerDates.at(-1) })) });
+    for (const route of guideRoutes) {
+      await page.goto(dayUrl(route, date));
+      await matchText(page, '.day-content', 'Plan ficticio');
+      for (const width of [320, 393, 1024]) {
+        await page.setViewportSize({ width, height: 900 });
+        const layout = await page.locator('.day-picker').evaluate(node => {
+          const css = getComputedStyle(node);
+          return { mode: css.display, snap: css.scrollSnapType, overflow: node.scrollWidth > node.clientWidth,
+            fits: document.documentElement.scrollWidth <= innerWidth,
+            targets: [...node.children].every(button => {
+              const { width, height } = button.getBoundingClientRect();
+              return width >= 44 && height >= 44 && (css.display !== 'flex' || getComputedStyle(button).scrollSnapAlign === 'center');
+            }) };
+        });
+        assert.deepEqual(layout, count === 4
+          ? { mode: 'grid', snap: 'none', overflow: false, fits: true, targets: true }
+          : { mode: 'flex', snap: 'x mandatory', overflow: true, fits: true, targets: true });
+      }
+      assert.equal(await page.locator('.day-choice').count(), count);
+    }
+  }
+});
+
+test('ambas rutas: navegación vecina, historial, centrado y preferencia de movimiento', async t => {
+  const { page } = await mobile(t, { sharedDoc: doc(trip('lisboa', 'Lisboa ficticia', {
+    activa: true, dias: pickerDates.map((fecha, index) => ({ fecha, plan: `Plan ficticio ${index + 1}` }))
+  }, { fin: pickerDates.at(-1) })) });
+  await page.addInitScript(() => {
+    window.centered = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (options) {
+      if (this.matches('.day-choice')) window.centered.push([this.querySelector('time').dateTime, options]);
+      return original.call(this, options);
+    };
+  });
+  const prev = page.getByRole('button', { name: 'Anterior' });
+  const nextDay = page.getByRole('button', { name: 'Siguiente' });
+  const active = page.locator('.day-choice[aria-pressed="true"] time');
+  const assertActive = async fecha => assert.equal(await active.getAttribute('datetime'), fecha);
+  for (const route of guideRoutes) {
+    for (const motion of ['reduce', 'no-preference']) {
+      await page.emulateMedia({ reducedMotion: motion });
+      await page.goto(dayUrl(route, pickerDates[2]));
+      await matchText(page, '.day-content', 'Plan ficticio 3');
+      await assertActive(pickerDates[2]);
+      await page.waitForFunction(() => window.centered.length > 0);
+      assert.deepEqual(await page.evaluate(() => window.centered.at(-1)), [pickerDates[2], {
+        block: 'nearest', inline: 'center', behavior: motion === 'reduce' ? 'instant' : 'smooth', container: 'nearest'
+      }]);
+      await page.waitForFunction(() => {
+        const p = document.querySelector('.day-picker').getBoundingClientRect();
+        const b = document.querySelector('.day-choice[aria-pressed=true]').getBoundingClientRect();
+        return Math.abs(p.left + p.right - b.left - b.right) < 4;
+      }, null, { timeout: 5000 });
+      await prev.click();
+      assert.equal(page.url(), dayUrl(route, next));
+      await assertActive(next);
+      await nextDay.click();
+      assert.equal(page.url(), dayUrl(route, pickerDates[2]));
+      await page.goBack();
+      await assertActive(next);
+      await page.goForward();
+      await assertActive(pickerDates[2]);
+      await page.getByRole('button', { name: 'Hoy automático' }).click();
+      assert.equal(page.url(), route);
+      assert.equal(await page.locator('.day-auto').getAttribute('aria-pressed'), 'true');
+      await assertActive(date);
+      assert.ok(await prev.isDisabled());
+      await nextDay.press('Enter');
+      await assertActive(next);
+      await page.locator('.day-choice').last().click();
+      assert.equal(page.url(), dayUrl(route, pickerDates.at(-1)));
+      assert.ok(await nextDay.isDisabled());
+      assert.ok(await prev.isEnabled());
+    }
+  }
+});
+
+test('secciones presentes, anclas estables y timeline legible con horas, actividad y dirección', async t => {
+  const { page } = await mobile(t, { sharedDoc: doc(trip('lisboa', 'Lisboa ficticia', {
+    activa: true, extras: { natas: true, utiles: true }, util: { entradas_app: true },
+    dias: [{ fecha: date, tiempo: 'Cielo de prueba', horarios: [{ hora: '08:00', actividad: 'Paseo' }] }],
+    vuelos: [{ codigo: 'ZZ42', salida: { aeropuerto: 'AAA', hora: '06:00' }, llegada: { aeropuerto: 'BBB', hora: '07:00' } }],
+    reservas: [{ tipo: 'hotel', nombre: 'Hotel ficticio' }, { tipo: 'parking', ubicacion: 'Parking ficticio' },
+      { tipo: 'comida', nombre: 'Mesa de papel', fecha: date, hora: '13:00', hasta: '14:00', direccion: 'Calle de Papel 1' },
+      { tipo: 'visita', nombre: 'Sin hora', fecha: next }]
+  }), trip('vacio', 'Guía sin secciones', { activa: true })) });
+  const nav = page.getByRole('navigation', { name: 'Secciones de la guía' });
+  for (const route of guideRoutes) {
+    await page.goto(dayUrl(route, date));
+    await matchText(page, 'header .day-weather', 'Cielo de prueba');
+    assert.deepEqual(await nav.getByRole('link').evaluateAll(nodes => nodes.map(node => node.hash)),
+      ['#natas', '#dias', '#vuelos', '#hotel', '#parking', '#reservas', '#util']);
+    for (const width of [320, 393, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      assert.ok(await nav.getByRole('link').evaluateAll(nodes => nodes.every(node => {
+        const target = document.querySelector(node.hash);
+        const bounds = node.getBoundingClientRect();
+        return document.querySelectorAll(node.hash).length === 1 && !target.hidden &&
+          bounds.height === 44 && bounds.left >= 0 && bounds.right <= innerWidth;
+      })));
+      assert.ok(await page.locator('#day-card .schedule li').evaluateAll(rows => rows.length === 2 && rows.every(row => {
+        const [left, right] = row.children;
+        return left.getBoundingClientRect().right < right.getBoundingClientRect().left &&
+          getComputedStyle(left.querySelector('time')).fontVariantNumeric === 'tabular-nums' &&
+          getComputedStyle(row, '::before').content !== 'none';
+      })));
+    }
+    const meal = page.locator('#day-card .schedule li').filter({ hasText: 'Mesa de papel' });
+    assert.equal(await meal.locator('.schedule-when').innerText(), '13:00–14:00');
+    assert.match(await meal.locator('.address').innerText(), /Calle de Papel 1/u);
+    assert.match(await page.locator('#reservas .schedule-when').innerText(), /5 abr/u);
+    await nav.getByRole('link', { name: 'Hotel' }).click();
+    assert.equal(new URL(page.url()).hash, '#hotel');
+    assert.ok(await page.getByRole('button', { name: 'Anterior' }).isDisabled());
+    assert.ok(await page.getByRole('button', { name: 'Siguiente' }).isDisabled());
+  }
+  await page.goto(guide('vacio'));
+  await matchText(page, '.hero h1', 'Guía sin secciones');
+  assert.equal(await nav.count(), 0);
+  assert.ok(await page.locator('.day-steps').isHidden());
 });
