@@ -171,7 +171,7 @@ test('las fechas no blanquean matrículas, ni siquiera si comparten el año', ()
 
 test('el filtro descarta datos privados en los cinco campos del día', () => {
   const privados = ['<b>HTML</b>', 'https://example.test', 'example.test', 'a@example.test', 'mailto:oculto',
-    '34,99', '1.300', '10EUR', '£20', '20 €', 'Localizador QWERTY', 'Reserva X12345', 'Reserva: QWERTY',
+    '34,99', '1.300 euros', '10EUR', '£20', '20 €', 'Localizador QWERTY', 'Reserva X12345', 'Reserva: QWERTY',
     'N.º de reserva: 28042', 'reserva 28042', 'RESERVA NÚMERO ABCDEF', 'Referencia 28042',
     '1234 BCD', 'AB-12-CD', '12 AB 34', 'coche 1234BCD', 'Movilidad reducida', 'Silla de ruedas'];
   for (const privado of privados) {

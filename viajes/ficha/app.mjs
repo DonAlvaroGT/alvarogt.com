@@ -1,4 +1,4 @@
-import { mapsHref, resolveTrip, routeTrip, selectDay } from './logic.mjs?v=20261221';
+import { mapsHref, resolveTrip, routeTrip, selectDay } from './logic.mjs?v=20261221b';
 import { madridDifference, sortSchedule } from './clock.mjs?v=20261221';
 import { claimedCasaToken, parentCasa, readTravelDoc } from '../access.mjs?v=20261221';
 import { createViajesGoogle } from '../google-access.mjs?v=20261220e';

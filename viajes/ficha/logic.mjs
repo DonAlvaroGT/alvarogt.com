@@ -32,14 +32,16 @@ function requestedDate(search) {
 const blocked = /(?:[\p{Sc}@<>]|\b(?:https?|ftps?|mailto|data|javascript|file|tel):|\/\/|[\p{L}\d-]+\.[\p{L}]{2,}|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:euros?|eur|usd|gbp|d[oó]lares?|libras?|precios?|importes?|costes?|localizador(?:es)?|compras?|confirmaci[oó]n|pnr|qr|cvc|iban|contraseñas?|modelos?|matr[ií]culas?|movilidad|pmr|sillas? de ruedas|discapacidad|andador(?:es)?|muletas|minusval[ií]a)\b|\d{6,}|\b\d+[,.]\d{2}\b)/u;
 const reference = /\b(?:referencia|ref\.?|c[oó]digo|id|n[uú]m(?:ero)?\.?|n[.o°]+)\s+(?:de\s+(?:la\s+)?)?reserva\b|\breservas?\s+(?:n[uú]m(?:ero)?\.?|n[.o°]+|c[oó]digo|ref(?:erencia)?\.?|id)(?=\s|:|\d|$)|\b(?:reservas?|referencia|ref\.?)\s*[:.#º°-]?\s*\d{3,}\b/u;
 const labelledCode = /\b(?:[Rr]eservas?|RESERVAS?)\s*:?\s*[A-Z0-9]{5,8}\b/u;
-const amount = /\d\s*(?:eur|usd|gbp)\b|\b(?:eur|usd|gbp)\s*\d|\b\d{1,3}(?:[ .]\d{3})+\b/u;
+// Currency/amount words can also be attached directly to the figure.
+const moneyWords = 'euros?|eur|usd|gbp|d[oó]lares?|libras?|precios?|importes?|costes?';
+const amount = new RegExp(String.raw`\d\s*(?:${moneyWords})\b|\b(?:${moneyWords})\s*\d`, 'u');
 const plate = /(?=(\b(?:\d{4}[ -]?[a-z]{3}|[a-z]{1,2}[ -]?\d{4}[ -]?[a-z]{1,2}|[a-z]{2}[ -]?\d{2}[ -]?(?:[a-z]{2}|\d{2})|\d{2}[ -]?[a-z]{2}[ -]?\d{2}|\d{2}[ -]?\d{2}[ -]?[a-z]{2})\b))/giu;
 const proseDate = /(?<![\p{L}\p{M}\d-])(?:[Ee]l (?:0?[1-9]|[12]\d|3[01]) (?:de(?= (?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre)(?![\p{L}\p{M}\d-]))|es(?= festivo(?![\p{L}\p{M}\d-])))|(?:de|en|(?<=^|[.!?] )En) [12]\d{3})(?![\p{L}\p{M}\d-])/gu;
-function hasPlate(value) {
+function hasPlate(value, flights) {
   const prose = new Map(Array.from(value.matchAll(proseDate), match => [match.index, match[0]]));
   // Exime solo la coincidencia exacta: el detector sigue viendo matrículas solapadas o contiguas.
   for (const match of value.matchAll(plate)) {
-    if (prose.get(match.index) !== match[1]) return true;
+    if (prose.get(match.index) !== match[1] && flights.get(match.index) !== match[1]) return true;
   }
   return false;
 }
@@ -47,16 +49,35 @@ const allowed = /^[\p{L}\p{M}\d .,;:·'’()ºª–&/\-~°%→«»¡!¿?]+$/u;
 const time = value => typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(value) ? value : null;
 const code = (value, regex) => typeof value === 'string' && regex.test(value) ? value : null;
 const flightCode = /^(?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\d{1,4}[A-Z]?$/u;
-const safeTextFlight = /^IB\d{1,4}$/u;
-function text(value, limit = 100) {
+const legacyTextFlight = /^IB\d{1,4}$/u;
+const bareTextFlights = new Set(['EY0018', 'AI2475', '6E2134']);
+const flightLabel = /\b(?:vuelos?|flight)(?:\s*[:–-]\s*|\s+)$/iu;
+const sensitiveCodeContext = /\b(?:reservas?|referencias?|ref|booking|c[oó]digos?(?!\s+del?\s+vuelos?\b)|veh[ií]culos?|coches?|placas?)\b/u;
+function safeTextFlight(word, prefix, inDayProse) {
+  // An unlabelled IATA-shaped word can also be a plate or booking reference.
+  return flightCode.test(word) && (legacyTextFlight.test(word) ||
+    (inDayProse && (bareTextFlights.has(word) || flightLabel.test(prefix))));
+}
+function text(value, limit = 100, inDayProse = false) {
   if (typeof value !== 'string' || value.length > limit || /[\p{Cc}\p{Cf}]/u.test(value)) return null;
   const clean = value.normalize('NFKC').trim();
-  // No confundir un código de vuelo permitido en texto con una matrícula.
-  const plateText = clean.replace(/\b[A-Z0-9]+\b/gu, word => safeTextFlight.test(word) ? 'vuelo' : word);
-  const suspect = plateText.toLocaleLowerCase('es');
-  const suspicious = suspect.match(/\b[a-z0-9]{5,}\b/gu)?.some(word => /[a-z]/u.test(word) && /\d/u.test(word));
-  return clean && clean.length <= limit && allowed.test(clean) && ![blocked, reference, amount].some(rule => rule.test(suspect)) && !hasPlate(plateText) && !labelledCode.test(clean) && !suspicious ? clean : null;
+  if (!clean || clean.length > limit || !allowed.test(clean)) return null;
+  const suspect = clean.toLocaleLowerCase('es');
+  if ([blocked, reference, amount].some(rule => rule.test(suspect)) || labelledCode.test(clean)) return null;
+  const flights = new Map();
+  for (const { 0: word, index } of clean.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
+    if (safeTextFlight(word, clean.slice(0, index), inDayProse)) flights.set(index, word);
+  }
+  if ((flights.size && sensitiveCodeContext.test(suspect)) || hasPlate(clean, flights)) return null;
+  // Lowercasing can change the length of the prefix (e.g. İ → i + dot).
+  const lowerFlights = new Map(Array.from(flights, ([index, word]) =>
+    [clean.slice(0, index).toLocaleLowerCase('es').length, word.toLowerCase()]));
+  for (const { 0: word, index } of suspect.matchAll(/\b[a-z0-9]{5,}\b/gu)) {
+    if (/[a-z]/u.test(word) && /\d/u.test(word) && lowerFlights.get(index) !== word) return null;
+  }
+  return clean;
 }
+const prose = (value, limit = PROSE_LIMIT) => text(value, limit, true);
 
 function address(value) {
   const clean = text(value, 160);
@@ -74,13 +95,13 @@ function tripDate(value, inicio, fin) {
 }
 
 function place(value) {
-  const nombre = text(value?.nombre);
-  const descripcion = text(value?.descripcion, PROSE_LIMIT);
+  const nombre = prose(value?.nombre, 100);
+  const descripcion = prose(value?.descripcion);
   const direccion = address(value?.direccion);
   return nombre || descripcion || direccion ? { nombre, descripcion, direccion } : null;
 }
 
-function schedule(item, legacy, actividad = text(item?.actividad, PROSE_LIMIT)) {
+function schedule(item, legacy, actividad = prose(item?.actividad)) {
   if (!object(item) || !actividad) return null;
   const { zona } = item;
   if (zona !== undefined && zona !== 'madrid' && zona !== (legacy ? 'lisboa' : 'viaje')) return null;
@@ -96,13 +117,13 @@ function day(value, inicio, fin, tz, legacy) {
   const legacyPlan = !Array.isArray(value.horarios);
   const horarios = list(value.horarios, 24).map(item => schedule(item, legacy)).filter(Boolean);
   const plan = list(typeof value.plan === 'string' ? [value.plan] : value.plan, 24).flatMap(item => {
-    const actividad = text(object(item) ? item.actividad : item, PROSE_LIMIT);
+    const actividad = prose(object(item) ? item.actividad : item);
     if (!actividad) return [];
     const timed = legacyPlan && schedule(item, legacy, actividad);
     if (timed) { horarios.push(timed); return []; }
     return [actividad];
   });
-  const lugar = typeof value.lugar === 'string' ? text(value.lugar, PROSE_LIMIT) :
+  const lugar = typeof value.lugar === 'string' ? prose(value.lugar) :
     list(object(value.lugar) ? [value.lugar] : value.lugar, 12).map(place).filter(Boolean);
   return { fecha, tipo, plan, horarios: sortSchedule(fecha, horarios, tz), tiempo: text(value.tiempo, 400),
     lugar: Array.isArray(lugar) && !lugar.length ? null : lugar, manana: text(value.manana, 400) };

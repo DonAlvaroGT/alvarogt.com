@@ -170,6 +170,50 @@ test('tema y extras son opt-in y los tipos y textos pasan por listas fijas', () 
   assert.equal(mapsHref('Calle de Papel 1'), 'https://www.google.com/maps/search/?api=1&query=Calle%20de%20Papel%201');
 });
 
+function dayWithProse(value, lugar = value) {
+  const dia = { fecha: inicio, plan: value, horarios: [{ hora: '09:30', actividad: value }], lugar };
+  return selectTrip(doc(trip('ejemplo', { ficha: { activa: true, dias: [dia] } })), 'ejemplo').dias[0];
+}
+
+function assertDayProse(value, accepted) {
+  const { plan, horarios, lugar } = dayWithProse(value);
+  assert.deepEqual({ plan, horarios, lugar }, accepted ? {
+    plan: [value], horarios: [{ hora: '09:30', actividad: value, zona: null }], lugar: value
+  } : { plan: [], horarios: [], lugar: null }, value);
+  assert.deepEqual(dayWithProse(value, { nombre: value, descripcion: value }).lugar, accepted ? [
+    { nombre: value, descripcion: value, direccion: null }
+  ] : null, value);
+}
+
+test('la prosa conserva los vuelos indicados y admite las variantes IATA en contexto de vuelo', () => {
+  for (const value of ['EY0018', 'AI2475', '6E2134', 'EY0018 → AI2475 → 6E2134', 'Vuelo EY0018',
+    'Vuelo AF1001', 'Vuelo: A7123B', 'Vuelo 6E1', 'Código de vuelo ZZ1234A', 'İ · Vuelo AF1001', 'IB535', 'IB1234']) {
+    assertDayProse(value, true);
+  }
+});
+
+test('la excepción de vuelo no tapa matrículas ni referencias que coinciden con el formato IATA', () => {
+  for (const value of ['AB1234', 'AB1234A', 'X12345', 'AbC123', 'ey0018', 'Vuelo A123456', 'Vuelo: ey0018',
+    'Reserva EY0018', 'Reserva: QWERTY', 'Reserva - vuelo AI2475', 'Reserva de vuelo: 6E2134',
+    'Referencia: EY0018', 'Código: AI2475', 'Localizador del vuelo AI2475', 'PNR: 6E2134', 'Matrícula: EY0018',
+    'Coche: AI2475', 'EY0018 AB', 'Vuelo AB1234-CD', 'Vuelo 6E2134; 1234 BCD', 'AB-12-CD; AI2475',
+    'el 20 de diciembre; ab 12 cd', 'éEY0018', 'ABC1İ']) {
+    assertDayProse(value, false);
+  }
+  assert.equal(mapsHref('Calle EY0018'), null);
+});
+
+test('los miles sin importe pasan y los demás bloqueos se mantienen con o sin vuelo', () => {
+  for (const value of ['Subida de 1.200 m', '3.500 km', 'Paseo de 1 200 m', '28042', 'reserva por TheFork']) {
+    assertDayProse(value, true);
+  }
+  for (const value of ['1.200 euros', '1 200 USD', 'USD1.200', '1.200EUR', '1.200euros', 'Importe: 1.200',
+    '1.200 €', '1,20', '1.20', '123456', '127.0.0.1', 'Correo: a@example.test', 'https://example.test',
+    'Vuelo EY0018; 1.200 euros', 'Vuelo AI2475; Movilidad reducida', 'Vuelo 6E2134; <b>HTML</b>', 'Lugar\nprivado']) {
+    assertDayProse(value, false);
+  }
+});
+
 test('límites genéricos 800 y 400, sin truncar ni reintroducir datos protegidos', () => {
   const prose = n => 'A'.repeat(n);
   const day = { fecha: inicio, plan: [prose(800), prose(801), `${prose(795)} 20 €`], tiempo: prose(400), manana: prose(401),
