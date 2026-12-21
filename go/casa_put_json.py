@@ -143,8 +143,8 @@ def get(name: str, out: Path) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(allow_abbrev=False, exit_on_error=False)
-    parser.add_argument("--name", required=True, help="documento: " + ", ".join(sorted(DOCS)))
-    mode = parser.add_mutually_exclusive_group(required=True)
+    parser.add_argument("--name", help="documento obligatorio: " + ", ".join(sorted(DOCS)))
+    mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--file", type=Path, help="JSON de origen para subir")
     mode.add_argument("--get", action="store_true", help="descargar el body del documento")
     parser.add_argument("--out", type=Path, help="destino privado para --get")
@@ -155,8 +155,12 @@ def main() -> None:
         parser.error("combinación de opciones inválida; consulta --help")
     if unknown:
         parser.error("opciones no reconocidas")
+    if args.name is None:
+        parser.error("falta --name")
     if args.name not in DOCS:
         parser.error("--name no es un documento permitido; consulta --help")
+    if not args.get and args.file is None:
+        parser.error("indica --file o --get")
     if args.get:
         if args.out is None or args.expected_update_time is not None:
             parser.error("--get requiere --out y no admite --expected-update-time")
