@@ -1,6 +1,6 @@
 import { esPrivado } from '../logic.mjs?v=20261221';
 import { CASA_TRAVEL_DOC, TRAVEL_DOC } from '../access.mjs?v=20261221';
-import { localDate, MADRID, sortSchedule, timeZone } from './clock.mjs?v=20261221';
+import { civilInstant, localDate, MADRID, sortSchedule, timeZone } from './clock.mjs?v=20261221f';
 
 const kinds = new Map([
   ['llegada', 'Llegada'], ['vuelta', 'Vuelta'], ['visita', 'Visita'], ['estancia', 'Estancia'],
@@ -161,16 +161,80 @@ function parkingDetails(value, inicio, fin) {
   } : null;
 }
 
-function flight(value) {
+const iata = value => typeof value === 'string' && /^[A-Z]{3}$/u.test(value) ? value : null;
+const isoInstant = value => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:[0-5]\d)$/u.test(value)) return null;
+  return validDate(value.slice(0, 10)) && Number.isFinite(Date.parse(value)) ? value : null;
+};
+const latValue = value => typeof value === 'number' && Number.isFinite(value) && value >= -90 && value <= 90 ? value : null;
+const lonValue = value => typeof value === 'number' && Number.isFinite(value) && value >= -180 && value <= 180 ? value : null;
+
+// Coordenadas opcionales: la ficha usa lat/lon/nombre; viajes.json usa latitud/longitud/donde.
+function coordinates(value) {
+  const lat = latValue(value?.lat) ?? latValue(value?.latitud);
+  const lon = lonValue(value?.lon) ?? lonValue(value?.longitud);
+  if (lat == null || lon == null) return null;
+  const nombre = text(value?.nombre ?? value?.donde ?? value?.label, 100);
+  return { lat, lon, nombre };
+}
+
+// Reutiliza lat/lon de viajes.json por fecha (dias[] o estancias[]), si existen.
+function sourceDayCoords(source, fecha) {
+  const day = sourceDays(source).find(entry => entry?.fecha === fecha);
+  const estancia = list(source.estancias, 366).find(entry => entry?.desde <= fecha && fecha <= entry?.hasta);
+  return coordinates(day) ?? coordinates(estancia);
+}
+const sourceDays = source => list(source.dias, 366);
+
+// Vuelo unificado: acepta la forma simple {codigo, salida:{aeropuerto,hora}, llegada:{...}}
+// y la estructurada {codigo, fecha?, origen, destino, salida/llegada ISO+huso, tz_origen,
+// tz_destino, antelacion_min}. Las etiquetas ajenas al vuelo no se proyectan.
+function flight(value, inicio, fin, parentDate = null) {
   if (!object(value)) return null;
   const codigo = code(value.codigo, flightCode);
-  const leg = part => {
-    const aeropuerto = code(part?.aeropuerto, /^[A-Z]{3}$/u);
-    const hora = time(part?.hora);
-    return aeropuerto && hora ? { aeropuerto, hora } : null;
+  if (!codigo) return null;
+  const out = isoInstant(value.salida);
+  const tz_origen = timeZone(value.tz_origen ?? value.salida?.tz, null);
+  const tz_destino = timeZone(value.tz_destino ?? value.llegada?.tz, null);
+  const date = value.fecha ?? parentDate ?? (out && (tz_origen ? localDate(tz_origen, new Date(out)) : out.slice(0, 10)));
+  const fecha = tripDate(date, inicio, fin);
+  if (date != null && !fecha) return null;
+  const salida_local = time(value.salida?.hora), llegada_local = time(value.llegada?.hora);
+  const origen = iata(value.origen) ?? text(value.origen, 60) ?? iata(value.salida?.aeropuerto);
+  const destino = iata(value.destino) ?? text(value.destino, 60) ?? iata(value.llegada?.aeropuerto);
+  if (!fecha && !(origen && destino && salida_local && llegada_local)) return null;
+  const salida = out ?? civilInstant(tz_origen, fecha, salida_local);
+  const offset = integer(value.offset_llegada, 0, 14);
+  const arrivalDate = validDate(value.llegada?.fecha) ?? (fecha && offset != null ?
+    new Date(Date.parse(`${fecha}T00:00:00Z`) + offset * 86400000).toISOString().slice(0, 10) : null);
+  const llega = isoInstant(value.llegada) ?? civilInstant(tz_destino, arrivalDate, llegada_local);
+  const llegada = salida && llega && Date.parse(llega) < Date.parse(salida) ? null : llega;
+  return {
+    fecha, codigo, salida, llegada, tz_origen, tz_destino,
+    origen, destino, salida_local, llegada_local,
+    antelacion_min: integer(value.antelacion_min, 1, 720)
   };
-  const salida = leg(value.salida), llegada = leg(value.llegada);
-  return codigo && salida && llegada ? { codigo, salida, llegada } : null;
+}
+
+function tripFlights(ficha, source, inicio, fin) {
+  const result = new Map();
+  function add(raw, date) {
+    const item = flight(raw, inicio, fin, date);
+    if (!item) return;
+    const key = `${item.fecha ?? ''}/${item.codigo}`;
+    const prior = result.get(key);
+    if (!prior) { result.set(key, item); return; }
+    for (const [field, value] of Object.entries(item)) prior[field] ??= value;
+    if (prior.salida && prior.llegada && Date.parse(prior.llegada) < Date.parse(prior.salida)) prior.llegada = null;
+  }
+  for (const raw of list(ficha.vuelos, 12)) add(raw);
+  for (const entry of sourceDays(source)) {
+    const fecha = tripDate(entry?.fecha, inicio, fin);
+    if (fecha) for (const raw of list(entry.vuelos, 12)) add(raw, fecha);
+  }
+  for (const raw of list(source.vuelos, 12)) add(raw);
+  const dated = new Set([...result.values()].filter(item => item.fecha).map(item => item.codigo));
+  return [...result.values()].filter(item => item.fecha || !dated.has(item.codigo));
 }
 
 function validId(value) {
@@ -257,14 +321,24 @@ function utilDetails(value) {
 
 function projectTrip({ source, inicio, fin, ficha, legacy }) {
   const tz = timeZone(legacy && ficha.tz === undefined ? 'Europe/Lisbon' : ficha.tz);
+  const tripCoords = coordinates(ficha) ?? coordinates(source.lugar_principal) ?? coordinates(source);
   const seen = new Set();
   const dias = list(ficha.dias, 31).flatMap(entry => {
     const normalized = day(entry, inicio, fin, tz, legacy);
     if (!normalized || seen.has(normalized.fecha)) return [];
     seen.add(normalized.fecha);
+    const coords = coordinates(entry) ?? sourceDayCoords(source, normalized.fecha) ?? tripCoords;
+    if (coords) normalized.coords = coords;
     return [normalized];
-  }).sort((a, b) => a.fecha.localeCompare(b.fecha));
-  const vuelos = list(ficha.vuelos, 12).map(flight).filter(Boolean);
+  });
+  const vuelos = tripFlights(ficha, source, inicio, fin);
+  for (const { fecha } of vuelos) {
+    if (!fecha || seen.has(fecha)) continue;
+    seen.add(fecha);
+    const coords = sourceDayCoords(source, fecha) ?? tripCoords;
+    dias.push({ fecha, tipo: 'Día', plan: [], horarios: [], tiempo: null, ...(coords ? { coords } : {}) });
+  }
+  dias.sort((a, b) => a.fecha.localeCompare(b.fecha));
   const reservas = list(ficha.reservas, 24);
   const single = (tipo, project) => {
     const matches = reservas.filter(item => item?.tipo === tipo);
@@ -282,6 +356,7 @@ function projectTrip({ source, inicio, fin, ficha, legacy }) {
     destino: text(ficha.destino), subtitulo: text(ficha.subtitulo), grupo: text(ficha.grupo),
     personas: integer(ficha.personas, 1, 100), chips: list(ficha.chips, 8).map(item => text(item, 60)).filter(Boolean),
     tema: themes.has(ficha.tema) ? ficha.tema : (legacy ? 'lisboa' : null), extras: enabled,
+    ...(tripCoords ? { coords: tripCoords } : {}),
     dias, vuelos, reservas: reservas.map(item => visit(item, inicio, fin)).filter(Boolean),
     hotel: single('hotel', hotelDetails), parking: single('parking', parkingDetails)
   };

@@ -74,6 +74,7 @@ export function mountShell() {
         <p class="subtitle" hidden></p>
         <p class="group" hidden></p>
         <ul class="chips" aria-label="Resumen del viaje"></ul>
+        <p class="hero-clocks"><span class="clock-local"></span> <span class="clock-destination"></span></p>
       </div>
     </header>
     <div class="trip-content">
@@ -87,9 +88,13 @@ export function mountShell() {
       </section>
       <p class="day-notice" hidden>Hoy queda fuera de las fechas del viaje.</p>
       <section id="day-card" class="card today-card" hidden aria-labelledby="today-title">
-        <h2 id="today-title">Hoy</h2>
+        <div class="days-heading">
+          <h2 id="today-title">Hoy</h2>
+          <button class="day-share" type="button" hidden>Compartir</button>
+        </div>
         <p class="today-date" aria-live="polite"></p>
         <div class="day-content"></div>
+        <p class="share-status" role="status"></p>
       </section>
       <div class="cards"></div>
     </div>

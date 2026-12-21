@@ -14,7 +14,8 @@ const guide = (id, query = '') => `${origin}${generic}?viaje=${id}${query}`;
 const routes = new Map([
   [generic, 'viajes/ficha/index.html'], [legacy, 'viajes/lisboa/index.html'], ['/viajes/', 'viajes/index.html'],
   ['/mapa/', 'mapa/index.html'], ['/mapa/app.js', 'mapa/app.js'], ['/mapa/logic.mjs', 'mapa/logic.mjs'],
-  ...['app.mjs', 'clock.mjs', 'logic.mjs', 'shell.mjs', 'ficha.css'].map(f => [`${generic}${f}`, `viajes/ficha/${f}`]),
+  ...['app.mjs', 'clock.mjs', 'logic.mjs', 'shell.mjs', 'ficha.css', 'compartir.mjs', 'flight.mjs', 'weather.mjs']
+    .map(f => [`${generic}${f}`, `viajes/ficha/${f}`]),
   ...['viajes/access.mjs', 'viajes/google-access.mjs', 'viajes/logic.mjs', 'google-login.mjs', 'pie.js', 'favicon.ico'].map(f => [`/${f}`, f])
 ]);
 const sdk = 'https://www.gstatic.com/firebasejs/12.1.0/';
@@ -100,8 +101,8 @@ before(async () => {
 });
 after(async () => { await browser?.close(); });
 
-async function mobile(t, { role = 'family', parent = false, sharedDoc = shared } = {}) {
-  const context = await browser.newContext({ ...devices['Pixel 7'], serviceWorkers: 'block' });
+async function mobile(t, { role = 'family', parent = false, sharedDoc = shared, forecast, timezoneId = 'UTC' } = {}) {
+  const context = await browser.newContext({ ...devices['Pixel 7'], serviceWorkers: 'block', timezoneId });
   t.after(() => context.close());
   const calls = [], unexpected = [], errors = [];
   const js = (route, body) => route.fulfill({ contentType: 'text/javascript', headers: cors, body });
@@ -126,6 +127,7 @@ async function mobile(t, { role = 'family', parent = false, sharedDoc = shared }
         return route.fulfill({ contentType, body: await readFile(new URL(filename, assetRoot)) });
       }
     }
+    if (forecast && url.origin + url.pathname === 'https://api.open-meteo.com/v1/forecast') return forecast(route, url, json);
     if (url.href === `${sdk}firebase-app.js`) return js(route, 'export const initializeApp = config => config;');
     if (url.href === `${sdk}firebase-auth.js`) return js(route, `
       const role = ${JSON.stringify(role)};
@@ -193,7 +195,8 @@ test('móvil: puerta, Google simulado, Hoy Kolkata, historial, Maps y privacidad
   await second.click();
   assert.equal(new URL(page.url()).searchParams.get('fecha'), next);
   assert.equal(await second.getAttribute('aria-pressed'), 'true');
-  assert.match(await page.locator('.day-content').innerText(), /^Plan\s+Plan del jardín$/u);
+  assert.match(await page.locator('[data-field="plan"]').innerText(), /^Plan\s+Plan del jardín$/u);
+  assert.equal(await page.locator('.day-weather').innerText(), 'Previsión no disponible');
   assert.equal(await page.locator('.day-content img').count(), 0);
   await page.goBack();
   await matchText(page, '#today-title', 'Hoy');
@@ -205,6 +208,61 @@ test('móvil: puerta, Google simulado, Hoy Kolkata, historial, Maps y privacidad
   assert.equal(await page.locator('.day-auto').getAttribute('aria-pressed'), 'true');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.deepEqual(calls, ['viajes']);
+});
+
+test('móvil: relojes vivos, tiempo por día, vuelo programado y resumen por portapapeles', async t => {
+  const start = new Date('2032-04-03T19:00:00Z');
+  const weatherCalls = [];
+  const { page } = await mobile(t, { timezoneId: 'Europe/Madrid', sharedDoc: doc(trip('papel', 'Ficción', {
+    activa: true, tz: 'Asia/Kolkata', lat: 1, lon: 2, destino: 'Ciudad imaginaria',
+    dias: [{ fecha: date, lat: 3, lon: 4, plan: ['Paseo', 'https://example.test'] },
+      { fecha: next, plan: 'Jardín', tiempo: 'Cielo cubierto' }],
+    vuelos: [{ codigo: 'ZZ42', fecha: date, origen: 'AAA', destino: 'BBB', salida: `${date}T01:00+05:30`,
+      tz_origen: 'Asia/Kolkata', antelacion_min: 60 }]
+  })), forecast: (route, url, json) => {
+    weatherCalls.push(url);
+    if (url.searchParams.get('latitude') === '1') return json(route, 503, {});
+    return json(route, 200, { current: { time: `${date}T00:30`, temperature_2m: 17 }, daily: {
+      time: [date], weather_code: [3], temperature_2m_max: [20], temperature_2m_min: [10], precipitation_probability_max: [0]
+    } });
+  } });
+  await page.clock.install({ time: new Date(+start - 1000) });
+  await page.clock.pauseAt(start);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', { value: undefined });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copiedText = text; } } });
+  });
+  await page.goto(guide('papel'));
+  await matchText(page, '.hero-clocks', /Aquí 21:00.*Destino 00:30/u);
+  await matchText(page, '.day-weather', /Ahora 17 °C.*lluvia 0%/u);
+  const flights = page.locator('#day-card [data-field="vuelos"]');
+  assert.match(await flights.innerText(), /ZZ42 · AAA → BBB.*GMT\+5:30[\s\S]*Confirmar en la app[\s\S]*Estar en el aeropuerto[\s\S]*Faltan 30 min/u);
+  assert.equal(await flights.getByText('Flightradar24').getAttribute('href'), 'https://www.flightradar24.com/ZZ42');
+  assert.equal(await flights.getByText('FlightAware').getAttribute('href'), 'https://www.flightaware.com/live/flight/ZZ42');
+  await page.clock.fastForward(60_000);
+  await matchText(page, '.hero-clocks', /Aquí 21:01.*Destino 00:31/u);
+  await matchText(page, '.flight-countdown', 'Faltan 29 min');
+  await page.getByRole('button', { name: 'Compartir' }).click();
+  await matchText(page, '.share-status', 'Resumen copiado.');
+  const result = await page.evaluate(() => window.copiedText);
+  assert.match(result, /Ciudad imaginaria\nTiempo: Ahora 17 °C.*\nVuelos\n- ZZ42[\s\S]*Plan\n- Paseo/u);
+  assert.doesNotMatch(result, /https|example\.test/u);
+  const unavailable = page.waitForResponse(response => response.url().startsWith('https://api.open-meteo.com/') && response.status() === 503);
+  await page.locator('.day-choice').nth(1).click();
+  await unavailable;
+  await matchText(page, '.day-weather', 'Cielo cubierto');
+  assert.equal(await flights.count(), 0);
+
+  assert.deepEqual(weatherCalls.map(u => [u.searchParams.get('latitude'), u.searchParams.get('timezone')]),
+    [['3', 'Asia/Kolkata'], ['1', 'Asia/Kolkata']]);
+});
+
+test('móvil: husos con la misma hora se condensan en un reloj', async t => {
+  const { page } = await mobile(t, { timezoneId: 'Europe/Madrid', sharedDoc: doc(trip('papel', 'Ficción', {
+    activa: true, tz: 'Europe/Paris', dias: [{ fecha: date }]
+  })) });
+  await page.goto(guide('papel'));
+  await matchText(page, '.hero-clocks', 'Aquí 21:00 · Misma hora en destino');
 });
 
 test('tema india: SVG inocuo, contraste AA y composición a 320, 393 y 1024 px', async t => {

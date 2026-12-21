@@ -1,14 +1,127 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { claimedCasaToken, parentCasa, readTravelDoc, viajeCasaToken } from '../viajes/access.mjs';
-import { madridDifference, sortSchedule, timeZone } from '../viajes/ficha/clock.mjs';
+import { civilInstant, clockText, madridDifference, sameOffset, sortSchedule, timeZone } from '../viajes/ficha/clock.mjs';
 import { guideLinks, mapsHref, resolveTrip, routeTrip, selectDay, selectTrip } from '../viajes/ficha/logic.mjs';
 import { applyHeroTheme } from '../viajes/ficha/shell.mjs';
+import { airportMilestone, FLIGHTAWARE, flightCountdown, flightLine, FR24, needsConfirm } from '../viajes/ficha/flight.mjs';
+import { fetchForecast, forecastText, weatherResult } from '../viajes/ficha/weather.mjs';
+import { compartir, detallesDia, textoDia } from '../viajes/ficha/compartir.mjs';
 
 const inicio = '2032-04-04', fin = '2032-04-06';
 const trip = (id, fields = {}) => ({ id, inicio, fin, ficha: { activa: true }, ...fields });
 const doc = (...viajes) => ({ schema_version: 1, viajes });
+
+test('relojes: destinos con horas distintas, iguales con otra zona, y medianoche', () => {
+  const now = new Date('2032-04-03T18:30Z');
+  assert.equal(clockText('Asia/Kolkata', now), '00:00');
+  assert.equal(clockText('Europe/Madrid', now), '20:30');
+  assert.equal(sameOffset('Asia/Kolkata', 'Europe/Madrid', now), false);
+  assert.equal(sameOffset('Europe/Madrid', 'Europe/Paris', now), true);
+  assert.equal(civilInstant('Europe/Madrid', '2032-10-31', '02:30'), null);
+});
+
+test('tiempo: prioridad de coordenadas, solo se envían números y huso, y vuelta al texto guardado', async () => {
+  const next = '2032-04-05';
+  const ficha = { activa: true, lat: 1, lon: 2, nombre: 'Zona base', dias: [
+    { fecha: inicio, lat: 0, lon: 3, tiempo: 'Cielo cubierto' }, { fecha: next, lat: '4', lon: 5 }, { fecha: fin }
+  ] };
+  const dia = { fecha: next, latitud: 4, longitud: 5, donde: 'Ciudad ficticia' };
+  const principal = { latitud: 8, longitud: 9, label: 'Área urbana' };
+  const parse = ficha => selectTrip(doc(trip('papel', { ficha, dias: [dia], lugar_principal: principal })), 'papel');
+  const data = parse(ficha);
+  assert.deepEqual(data.dias.map(day => day.coords), [
+    { lat: 0, lon: 3, nombre: null }, { lat: 4, lon: 5, nombre: 'Ciudad ficticia' }, { lat: 1, lon: 2, nombre: 'Zona base' }
+  ]);
+  assert.deepEqual(parse({ ...ficha, lat: 91 }).coords, { lat: 8, lon: 9, nombre: 'Área urbana' });
+  assert.ok(selectTrip(doc(trip('papel', { dias: {}, ficha })), 'papel'));
+  const coords = data.dias[0].coords;
+  const payload = { current: { temperature_2m: 17.1, time: `${inicio}T09:00` }, daily: {
+    time: [inicio, next], weather_code: [3, 80], temperature_2m_max: [20, 22], temperature_2m_min: [10, 11], precipitation_probability_max: [0, 60]
+  } };
+  assert.equal(await fetchForecast(coords, 'Asia/Kolkata', { request: async (url, opts) => {
+    const parsed = new URL(url);
+    assert.equal(parsed.origin + parsed.pathname, 'https://api.open-meteo.com/v1/forecast');
+    assert.equal(parsed.searchParams.get('latitude'), '0');
+    assert.equal(parsed.searchParams.get('longitude'), '3');
+    assert.equal(parsed.searchParams.get('timezone'), 'Asia/Kolkata');
+    assert.equal(opts.credentials, 'omit');
+    assert.equal(opts.referrerPolicy, 'no-referrer');
+    return { ok: true, json: async () => payload };
+  } }), payload);
+  assert.equal(forecastText(payload, { fecha: inicio, hoy: inicio }), 'Ahora 17 °C · nuboso · máx 20 °C · mín 10 °C · lluvia 0%');
+  assert.equal(forecastText(payload, { fecha: next, hoy: inicio }), 'chubascos · máx 22 °C · mín 11 °C · lluvia 60%');
+  assert.equal(await fetchForecast(coords, 'UTC', { request: async () => { throw new Error('red'); } }), null);
+  for (const [location, response, date] of [[null, payload, inicio], [coords, null, inicio], [coords, payload, fin]]) {
+    assert.deepEqual(weatherResult({ coords: location, payload: response, saved: 'Cielo cubierto', fecha: date, hoy: inicio }),
+      { text: 'Cielo cubierto', live: false });
+  }
+});
+
+test('vuelos del día: ficha simple y JSON estructurado, horarios, enlaces y confirmación', () => {
+  const next = '2032-04-05';
+  const raw = { codigo: 'ZZ42', origen: 'AAA', destino: 'BBB', salida: `${inicio}T01:00+02:00`, llegada: `${inicio}T08:30+05:30`,
+    tz_origen: 'Europe/Madrid', tz_destino: 'Asia/Kolkata', antelacion_min: 90, quien: 'No compartir', puerta: 'Reserva PRIVADO' };
+  const ficha = { activa: true, dias: [{ fecha: inicio }, { fecha: fin }], vuelos: [
+    { codigo: 'ZZ42', fecha: inicio, salida: { aeropuerto: 'AAA', hora: '01:00' } },
+    { codigo: 'ZZ79', fecha: next, salida: { aeropuerto: 'BBB', hora: '12:00' }, destino: 'AAA' },
+    { ...raw, codigo: 'ZZ22', fecha: '2032-02-31' }
+  ] };
+  const data = selectTrip(doc(trip('papel', { ficha, dias: [{ fecha: inicio, vuelos: [raw] }], vuelos: [raw] })), 'papel');
+  const [vuelo] = detallesDia(data, inicio).vuelos;
+  assert.deepEqual(data.vuelos.map(f => f.codigo), ['ZZ42', 'ZZ79']);
+  assert.equal(needsConfirm(vuelo), false);
+  assert.equal(flightCountdown(vuelo.salida, vuelo.llegada, new Date('2032-04-03T22:30Z')), 'Faltan 30 min');
+  assert.match(airportMilestone(vuelo), /3 abr.*23:30.*GMT\+2/u);
+  assert.match(flightLine(vuelo), /ZZ42 · AAA → BBB · Salida .*01:00.*GMT\+2.*Llegada .*08:30.*GMT\+5:30/u);
+  assert.equal(FR24(vuelo.codigo), 'https://www.flightradar24.com/ZZ42');
+  assert.equal(FLIGHTAWARE(vuelo.codigo), 'https://www.flightaware.com/live/flight/ZZ42');
+  assert.equal(selectDay(data, `?fecha=${next}`).dia.fecha, next);
+  assert.match(flightLine(detallesDia(data, next).vuelos[0]), /Confirmar en la app/u);
+  assert.deepEqual(detallesDia(data, fin).vuelos, []);
+  assert.doesNotMatch(JSON.stringify(data), /PRIVADO|No compartir/u);
+});
+
+test('compartir y CLI local producen el mismo texto filtrado y respetan el ámbito', async t => {
+  const payload = doc(trip('papel', { privado: true, ficha: { activa: true, destino: 'Ciudad de Papel', grupo: 'No incluir',
+    dias: [{ fecha: inicio, tipo: 'visita', plan: ['Paseo', 'https://example.test', 'Localizador QWERTY', '12 €'],
+      horarios: [{ hora: '10:00', zona: 'madrid', actividad: 'Entrada al museo' }], tiempo: 'Cielo cubierto', manana: 'Jardín' }],
+    vuelos: [{ codigo: 'ZZ42', fecha: inicio, origen: 'AAA', destino: 'BBB', quien: 'No incluir' }, { codigo: 'ZZ87', fecha: fin }],
+    reservas: [{ nombre: 'Museo de Papel', tipo: 'entrada', fecha: inicio, hora: '10:15', hasta: '10:30', direccion: 'Calle de Papel 1', pnr: 'QWERTY' }]
+  } }));
+  const data = selectTrip(payload, 'papel', true);
+  const text = textoDia(data, data.dias[0]);
+  assert.match(text, /2032-04-04\nCiudad de Papel\nTiempo: Cielo cubierto\nVuelos\n- ZZ42/u);
+  assert.match(text, /Paseo\nHorarios\n- 10:00 \(hora de Madrid\) Entrada al museo\nReservas\n- Entradas · Museo de Papel · 10:15–10:30\nMañana: Jardín/u);
+  assert.doesNotMatch(text, /QWERTY|Calle de Papel|https|€|No incluir|ZZ87/u);
+  const directory = await mkdtemp(join(tmpdir(), 'ficha-cli-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'ejemplo.json');
+  await writeFile(file, JSON.stringify(payload), { mode: 0o600 });
+  const run = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/ficha-compartir.mjs', import.meta.url)),
+    '--file', file, '--viaje', 'papel', ...args], { encoding: 'utf8' });
+  const ok = run('--casa', '--fecha', inicio);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.stdout, `${text}\n`);
+  for (const bad of [run('--fecha', inicio), run('--casa', '--fecha', '2032-02-31')]) {
+    assert.equal(bad.status, 1);
+    assert.equal(bad.stdout, '');
+    assert.doesNotMatch(bad.stderr, /QWERTY|ejemplo\.json/u);
+  }
+  const copies = [], shares = [];
+  const clipboard = { writeText: async value => copies.push(value) };
+  assert.equal(await compartir(text, { navigator: { share: async value => shares.push(value), clipboard } }), 'share');
+  assert.equal(await compartir(text, { navigator: { share: async () => { throw { name: 'AbortError' }; }, clipboard } }), 'cancel');
+  assert.equal(await compartir(text, { navigator: { clipboard } }), 'clipboard');
+  assert.deepEqual(copies, [text]);
+  assert.deepEqual(shares, [{ text }]);
+});
 
 function reader(shared, casa) {
   const calls = [];
