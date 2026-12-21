@@ -46,7 +46,7 @@ before(async () => {
 });
 after(async () => { await browser?.close(); });
 
-async function mobile(t, { role = 'family', parent = false } = {}) {
+async function mobile(t, { role = 'family', parent = false, sharedDoc = shared } = {}) {
   const context = await browser.newContext({ ...devices['Pixel 7'], serviceWorkers: 'block' });
   t.after(() => context.close());
   const calls = [], unexpected = [], errors = [];
@@ -94,7 +94,7 @@ async function mobile(t, { role = 'family', parent = false } = {}) {
       export const getDocFromServer = async path => {
         window.mockFirestoreReads ??= []; window.mockFirestoreReads.push(path);
         if (path !== 'casa_json/viajes') throw new Error('mock: ámbito inesperado');
-        return { exists: () => true, data: () => ({ body: ${JSON.stringify(JSON.stringify(shared))} }) };
+        return { exists: () => true, data: () => ({ body: ${JSON.stringify(JSON.stringify(sharedDoc))} }) };
       };
     `);
     if (url.href === rest + 'viajes' || url.href === rest + 'viajes_casa') {
@@ -105,7 +105,7 @@ async function mobile(t, { role = 'family', parent = false } = {}) {
       if (authorization === 'Bearer mock-denied' || (key === 'viajes_casa' && authorization !== 'Bearer mock-casa')) return json(route, 403, {});
       if (authorization === 'Bearer mock-missing-doc') return json(route, 404, {});
       if (!['Bearer mock-casa', 'Bearer mock-family'].includes(authorization)) return json(route, 401, {});
-      return json(route, 200, { fields: { body: { stringValue: JSON.stringify(key === 'viajes' ? shared : casa) } } });
+      return json(route, 200, { fields: { body: { stringValue: JSON.stringify(key === 'viajes' ? sharedDoc : casa) } } });
     }
     unexpected.push(request.url());
     return route.abort('blockedbyclient');
@@ -151,6 +151,60 @@ test('móvil: puerta, Google simulado, Hoy Kolkata, historial, Maps y privacidad
   assert.equal(await page.locator('.day-auto').getAttribute('aria-pressed'), 'true');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.deepEqual(calls, ['viajes']);
+});
+
+test('tema india: SVG inocuo, contraste AA y composición a 320, 393 y 1024 px', async t => {
+  const ficha = { activa: true, destino: 'Ciudad imaginaria', subtitulo: 'Paseo de prueba',
+    grupo: 'Grupo de ejemplo', chips: ['Primavera'], dias: [{ fecha: date, plan: 'Plan del museo' }] };
+  const { page, calls } = await mobile(t, { sharedDoc: doc(...shared.viajes,
+    trip('museo', 'Un paseo de prueba con un título largo', { ...ficha, tema: 'india' }),
+    trip('neutro', 'Cabecera neutra', { ...ficha, tema: 'no-registrado' })) });
+  await page.goto(guide('museo'));
+  await matchText(page, '.hero h1', 'Un paseo de prueba');
+  const art = page.locator('.hero[data-theme="india"] > svg.hero-art');
+  assert.equal(await art.count(), 1);
+  assert.equal(await art.getAttribute('aria-hidden'), 'true');
+  assert.equal(await art.getAttribute('focusable'), 'false');
+  await matchText(page, '.day-content', 'Plan del museo');
+  for (const width of [320, 393, 1024]) {
+    await page.setViewportSize({ width, height: 900 });
+    const result = await page.evaluate(expectedWidth => {
+      const hero = document.querySelector('.hero');
+      const copy = hero.querySelector('.hero-copy');
+      const svg = hero.querySelector('svg');
+      const chip = hero.querySelector('.chips li');
+      const heroBox = hero.getBoundingClientRect(), artBox = svg.getBoundingClientRect();
+      const copyBox = copy.getBoundingClientRect(), heroStyle = getComputedStyle(hero);
+      const luminance = color => color.match(/\d+/g).slice(0, 3).map(n => {
+        const c = Number(n) / 255;
+        return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+      }).reduce((sum, c, i) => sum + c * [.2126, .7152, .0722][i], 0);
+      const ratio = (a, b) => {
+        const colors = [luminance(a), luminance(b)];
+        return (Math.max(...colors) + .05) / (Math.min(...colors) + .05);
+      };
+      const chipStyle = getComputedStyle(chip);
+      return {
+        fits: window.innerWidth === expectedWidth && document.documentElement.scrollWidth <= expectedWidth &&
+          copy.scrollWidth <= Math.ceil(copyBox.width) && copyBox.right < artBox.left &&
+          artBox.width > 0 && artBox.height > 0 && artBox.right <= heroBox.right && artBox.bottom <= heroBox.bottom,
+        background: heroStyle.backgroundImage,
+        text: Math.min(...[...copy.querySelectorAll('h1, p')].map(node => ratio(getComputedStyle(node).color, heroStyle.backgroundColor))),
+        chip: ratio(chipStyle.color, chipStyle.backgroundColor)
+      };
+    }, width);
+    assert.ok(result.fits, `Ancho de ${width} px: sin desbordamiento ni solape`);
+    assert.equal(result.background, 'none');
+    assert.ok(result.text >= 4.5 && result.chip >= 4.5);
+    t.diagnostic(`${width} px · texto ${result.text.toFixed(2)}:1 · chips ${result.chip.toFixed(2)}:1`);
+  }
+  for (const [id, title, theme] of [['neutro', 'Cabecera neutra', null], ['papel', 'Cabecera de papel', 'oceano']]) {
+    await page.goto(guide(id));
+    await matchText(page, '.hero h1', title);
+    assert.equal(await page.locator('.hero').getAttribute('data-theme'), theme);
+    assert.equal(await page.locator('.hero svg').count(), 0);
+  }
+  assert.deepEqual(calls, ['viajes', 'viajes', 'viajes']);
 });
 
 test('móvil: inactiva, ausente, privada y selector inválido son indistinguibles para Familia', async t => {
