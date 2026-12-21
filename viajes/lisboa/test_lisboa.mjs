@@ -274,7 +274,7 @@ test('el ejemplo ficticio del contrato de Sincro conserva todos sus campos en el
   // Solo las traducciones y valores por defecto esperados; los textos se comparan literalmente.
   assert.deepEqual(selectLisboa(example), {
     inicio, fin, tz, legacy: true, titulo: 'Lisboa', destino: null, subtitulo: null, grupo, personas,
-    chips: [], tema: null, vuelos,
+    chips: [], tema: 'lisboa', vuelos,
     dias: dias.map(({ tipo, horarios, ...day }) => ({
       ...day, tipo: tipos.get(tipo),
       horarios: horarios.map(({ zona, ...row }) => ({ ...row, zona: zona === 'madrid' ? 'hora de Madrid' : null }))

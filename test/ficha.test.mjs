@@ -235,7 +235,18 @@ test('límites genéricos 800 y 400, sin truncar ni reintroducir datos protegido
   assert.equal(clean.manana, null);
 });
 
-test('el tema india es explícito y solo él añade el SVG decorativo estático', () => {
+test('el tema Lisboa es explícito salvo en el adaptador de la ficha histórica', () => {
+  for (const [id, fields, expected] of [
+    ['lisboa', { ficha_lisboa: {} }, 'lisboa'],
+    ['lisboa', { ficha_lisboa: { tema: 'no-registrado' } }, 'lisboa'],
+    ['lisboa', { ficha_lisboa: { tema: 'india' } }, 'india'],
+    ['lisboa', { ficha_lisboa: {}, ficha: { activa: true } }, null],
+    ['papel', { ficha: { activa: true, tema: 'lisboa' } }, 'lisboa'],
+    ['papel', { ficha: { activa: true, tz: 'Europe/Lisbon' } }, null]
+  ]) assert.equal(selectTrip(doc({ id, inicio, fin, ...fields }), id)?.tema, expected);
+});
+
+test('el tema india es explícito y añade su SVG decorativo estático', () => {
   for (const [id, tema, expected] of [['papel', 'india', 'india'], ['india', undefined, null],
     ['papel', 'oceano', 'oceano'], ['papel', 'India', null], ['papel', '<svg>', null]]) {
     const data = selectTrip(doc(trip(id, { ficha: { activa: true, tema } })), id);
@@ -245,7 +256,7 @@ test('el tema india es explícito y solo él añade el SVG decorativo estático'
     const hero = { dataset: {}, append: child => appended.push(child), ownerDocument: {
       createElement(tag) {
         assert.equal(tag, 'template');
-        return { content: { firstElementChild: artwork }, set innerHTML(svg) { artwork.svg = svg.trim(); } };
+        return { content: { children: [artwork] }, set innerHTML(svg) { artwork.svg = svg.trim(); } };
       }
     } };
     applyHeroTheme(hero, data.tema);

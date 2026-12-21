@@ -9,8 +9,8 @@ const kinds = new Map([
 const legacyKinds = new Map([['llegada', 'Llegada'], ['centro', 'Centro'], ['belem', 'Belém'], ['vuelta', 'Vuelta']]);
 const visits = new Map([['comida', 'Comida'], ['entrada', 'Entradas'], ['visita', 'Visita'], ['traslado', 'Traslado']]);
 // Registry of data-only presets. Unknown keys never become markup, URLs, CSS
-// selectors or imports. Nothing is selected by default.
-const themes = new Map([['oceano', 'oceano'], ['india', 'india']]);
+// selectors or imports. Only the historic Lisboa payload has a default.
+const themes = new Set(['oceano', 'india', 'lisboa']);
 const extras = new Map([['utiles', utilDetails]]);
 const PROSE_LIMIT = 800;
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -281,7 +281,7 @@ function projectTrip({ source, inicio, fin, ficha, legacy }) {
     inicio, fin, tz, legacy, titulo: text(ficha.titulo) ?? text(source.titulo) ?? (legacy ? 'Lisboa' : 'Guía de viaje'),
     destino: text(ficha.destino), subtitulo: text(ficha.subtitulo), grupo: text(ficha.grupo),
     personas: integer(ficha.personas, 1, 100), chips: list(ficha.chips, 8).map(item => text(item, 60)).filter(Boolean),
-    tema: themes.get(ficha.tema) ?? null, extras: enabled,
+    tema: themes.has(ficha.tema) ? ficha.tema : (legacy ? 'lisboa' : null), extras: enabled,
     dias, vuelos, reservas: reservas.map(item => visit(item, inicio, fin)).filter(Boolean),
     hotel: single('hotel', hotelDetails), parking: single('parking', parkingDetails)
   };
