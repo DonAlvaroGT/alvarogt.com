@@ -14,7 +14,7 @@ const guide = (id, query = '') => `${origin}${generic}?viaje=${id}${query}`;
 const routes = new Map([
   [generic, 'viajes/ficha/index.html'], [legacy, 'viajes/lisboa/index.html'], ['/viajes/', 'viajes/index.html'],
   ['/mapa/', 'mapa/index.html'], ['/mapa/app.js', 'mapa/app.js'], ['/mapa/logic.mjs', 'mapa/logic.mjs'],
-  ...['app.mjs', 'clock.mjs', 'logic.mjs', 'shell.mjs', 'ficha.css', 'compartir.mjs', 'flight.mjs', 'weather.mjs']
+  ...['app.mjs', 'clock.mjs', 'logic.mjs', 'shell.mjs', 'ficha.css', 'compartir.mjs', 'flight.mjs', 'weather.mjs', 'natas.mjs']
     .map(f => [`${generic}${f}`, `viajes/ficha/${f}`]),
   ...['viajes/access.mjs', 'viajes/google-access.mjs', 'viajes/logic.mjs', 'google-login.mjs', 'pie.js', 'favicon.ico'].map(f => [`/${f}`, f])
 ]);
@@ -101,7 +101,8 @@ before(async () => {
 });
 after(async () => { await browser?.close(); });
 
-async function mobile(t, { role = 'family', parent = false, sharedDoc = shared, forecast, timezoneId = 'UTC' } = {}) {
+async function mobile(t, { role = 'family', parent = false, parentTrip = 'solo-casa', parentSdk = false,
+  sharedDoc = shared, forecast, timezoneId = 'UTC', counter = null, counterReadError = null } = {}) {
   const context = await browser.newContext({ ...devices['Pixel 7'], serviceWorkers: 'block', timezoneId });
   t.after(() => context.close());
   const calls = [], unexpected = [], errors = [];
@@ -115,9 +116,16 @@ async function mobile(t, { role = 'family', parent = false, sharedDoc = shared, 
       if (path === '/tablon/firebase.public.json') return json(route, 200, { projectId: 'demo-project' });
       if (path === '/casa/' && parent) return route.fulfill({ contentType: 'text/html', body: `<!doctype html>
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <script>window.casaOk = true; window.__casaAuth = {
-          ok: () => window.casaOk, email: () => 'casa@example.test', idToken: async () => 'mock-casa'
-        };</script><iframe title="Prueba Casa" style="width:100%;height:740px;border:0" src="${generic}?viaje=solo-casa"></iframe>` });
+        <script type="module">
+          ${parentSdk ? `import * as api from '${sdk}firebase-firestore.js'; const firestore = api.getFirestore({ parent: true });` : ''}
+          window.casaOk = true; window.__casaAuth = {
+            ok: () => window.casaOk, email: () => 'casa@example.test', idToken: async () => 'mock-casa'
+            ${parentSdk ? ', boardFirestore: () => window.casaOk ? { firestore, api } : null' : ''}
+          };
+          const frame = document.createElement('iframe');
+          frame.title = 'Prueba Casa'; frame.style = 'width:100%;height:740px;border:0';
+          frame.src = '${generic}?viaje=${parentTrip}'; document.body.append(frame);
+        </script>` });
       if (path === '/mapa/lib/leaflet.js') return js(route, '/* mapa sin teselas en la prueba de permisos */');
       if (path === '/mapa/lib/leaflet.css') return route.fulfill({ contentType: 'text/css', body: '' });
       if (routes.has(path)) {
@@ -145,12 +153,49 @@ async function mobile(t, { role = 'family', parent = false, sharedDoc = shared, 
       export const signOut = async () => { service.currentUser = null; notify(null); };
     `);
     if (url.href === `${sdk}firebase-firestore.js`) return js(route, `
-      export const getFirestore = () => ({});
+      window.mockCounterEvents = [];
+      let data = ${JSON.stringify(counter)};
+      let listener;
+      const path = 'viajes_contadores/lisboa_natas';
+      const failure = code => Object.assign(new Error('mock'), { code });
+      const snapshot = (metadata = {}) => ({ exists: () => data !== null, data: () => structuredClone(data), metadata });
+      export const getFirestore = config => config;
       export const doc = (_, collection, name) => collection + '/' + name;
       export const getDocFromServer = async path => {
         window.mockFirestoreReads ??= []; window.mockFirestoreReads.push(path);
         if (path !== 'casa_json/viajes') throw new Error('mock: ámbito inesperado');
         return { exists: () => true, data: () => ({ body: ${JSON.stringify(JSON.stringify(sharedDoc))} }) };
+      };
+      export const onSnapshot = (ref, options, next, error) => {
+        if (ref !== path || !options.includeMetadataChanges) throw new Error('mock: suscripción inesperada');
+        window.mockCounterEvents.push(['watch', ref]);
+        listener = next;
+        queueMicrotask(() => {
+          const code = window.mockReadError ?? ${JSON.stringify(counterReadError)};
+          if (code) error(failure(code)); else next(snapshot());
+        });
+        return () => { listener = undefined; window.mockCounterEvents.push(['stop']); };
+      };
+      export const serverTimestamp = () => 'mock-server-timestamp';
+      export const increment = increment => ({ increment });
+      window.mockCounterSnapshot = (next, metadata) => { data = next; listener?.(snapshot(metadata)); };
+      export const runTransaction = async (db, callback) => {
+        if (!db?.parent && db?.projectId !== 'demo-project') throw new Error('mock: sin app SDK');
+        let next;
+        window.mockCounterEvents.push(['transaction', db.parent ? 'casa' : 'local']);
+        await callback({
+          get: async ref => { if (ref !== path) throw new Error('mock: lectura inesperada'); return snapshot(); },
+          set: (ref, value, options) => {
+            if (ref !== path || next || !!options?.merge !== (data !== null)) throw new Error('mock: escritura inesperada');
+            next = Object.fromEntries(Object.entries(value).map(([field, op]) =>
+              [field, field === 'updatedAt' || data === null ? op : data[field] + op.increment]));
+          }
+        });
+        if (window.mockHoldCommit) await new Promise(resolve => { window.mockReleaseCommit = resolve; });
+        if (window.mockWriteError) throw failure(window.mockWriteError);
+        data = next;
+        window.mockCounterEvents.push(['commit', data]);
+        listener?.(snapshot());
       };
     `);
     if (url.href === rest + 'viajes' || url.href === rest + 'viajes_casa') {
@@ -353,6 +398,121 @@ test('móvil: Lisboa conserva su URL, fecha y tipos legacy; no permite cambiar d
   await page.goto(`${origin}${legacy}?viaje=solo-casa&fecha=${next}`);
   await matchText(page, '#status', 'Guía no disponible.');
   assert.deepEqual(calls, ['viajes']);
+});
+
+const natasDoc = (natas = true) => doc(trip('lisboa', 'Lisboa ficticia', { activa: true, extras: { natas } }),
+  trip('india', 'India ficticia', { activa: true, tema: 'india', extras: { natas: true } }),
+  trip('otro', 'Otra ficha', { activa: true, tema: 'lisboa', extras: { natas: true } }));
+const natasCard = view => view.locator('[data-card="natas"]');
+
+test('natas móvil: cuatro etiquetas fijas, suelo cero y ronda en una transacción', async t => {
+  const { page } = await mobile(t, { role: 'guest', sharedDoc: natasDoc() });
+  const assets = fichaRequests(page);
+  await page.goto(guide('lisboa'));
+  assert.equal(await natasCard(page).count(), 0);
+  await page.getByRole('button', { name: 'Continuar con Google' }).click();
+  const card = natasCard(page), status = card.locator('.natas-status');
+  await matchText(card, '.natas-total', 'Total: 0');
+  assertFreshAssets(assets, ['natas.mjs']);
+  assert.deepEqual(await card.locator('li > span:first-child').allTextContents(), ['Gusito', 'Nacho', 'Álvaro', 'Molletito']);
+  await page.setViewportSize({ width: 320, height: 900 });
+  assert.ok(await card.locator('.natas-step').evaluateAll(nodes => nodes.every(node => {
+    const box = node.getBoundingClientRect(); return box.width >= 44 && box.height >= 44 && box.right <= innerWidth;
+  })));
+  const plus = card.getByRole('button', { name: 'Sumar una nata a Gusito' });
+  const minus = card.getByRole('button', { name: 'Quitar una nata a Gusito' });
+  const all = card.getByRole('button', { name: '¡Natas para todos!' });
+  assert.ok(await minus.isDisabled());
+  await plus.tap();
+  await matchText(card, '.natas-total', 'Total: 1');
+  await minus.tap();
+  await matchText(card, '.natas-total', 'Total: 0');
+  assert.ok(await minus.isDisabled());
+  await page.evaluate(() => { window.mockHoldCommit = true; });
+  await all.tap();
+  await matchText(card, '.natas-status', 'Guardando…');
+  assert.ok(await card.locator('.natas-step, .natas-all').evaluateAll(nodes => nodes.every(node => node.disabled)));
+  assert.equal(await card.locator('.natas-total').innerText(), 'Total: 0');
+  await page.waitForFunction(() => !!window.mockReleaseCommit);
+  await page.evaluate(() => window.mockReleaseCommit());
+  await matchText(card, '.natas-total', 'Total: 4');
+  assert.deepEqual(await card.locator('.natas-number').allTextContents(), ['1', '1', '1', '1']);
+  const events = await page.evaluate(() => window.mockCounterEvents);
+  assert.deepEqual(events.filter(([name]) => name === 'transaction'), Array(3).fill(['transaction', 'local']));
+  assert.deepEqual(events.filter(([name]) => name === 'commit').map(([, next]) => next), [
+    { gusito: 1, nacho: 0, alvaro: 0, molletito: 0, updatedAt: 'mock-server-timestamp' },
+    { gusito: 0, nacho: 0, alvaro: 0, molletito: 0, updatedAt: 'mock-server-timestamp' },
+    { gusito: 1, nacho: 1, alvaro: 1, molletito: 1, updatedAt: 'mock-server-timestamp' }
+  ]);
+  await page.evaluate(() => window.mockCounterSnapshot({ gusito: 500, nacho: 1, alvaro: 1, molletito: 1 }));
+  await matchText(card, '.natas-total', 'Total: 503');
+  assert.ok(await plus.isDisabled() && await all.isDisabled());
+  await page.evaluate(() => { history.pushState(null, '', '?viaje=india'); dispatchEvent(new PopStateEvent('popstate')); });
+  await matchText(page, '.hero h1', 'India ficticia');
+  assert.equal(await card.count(), 0);
+  assert.equal(await status.count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.mockCounterEvents.at(-1)), ['stop']);
+});
+
+test('natas móvil: sin bandera booleana ni en India u otra ficha, tampoco se conecta al SDK', async t => {
+  const { page } = await mobile(t, { sharedDoc: natasDoc('true') });
+  for (const [url, title] of [[guide('lisboa'), 'Lisboa ficticia'], [`${origin}${legacy}`, 'Lisboa ficticia'],
+    [guide('india'), 'India ficticia'], [guide('otro'), 'Otra ficha']]) {
+    await page.goto(url);
+    await matchText(page, '.hero h1', title);
+    assert.equal(await natasCard(page).count(), 0);
+    assert.equal(await page.evaluate(() => !!window.mockCounterEvents), false);
+  }
+});
+
+test('natas móvil: denegación, regla pendiente, errores de red y reintento sin cambios fantasma', async t => {
+  const { page } = await mobile(t, { sharedDoc: natasDoc(), counterReadError: 'permission-denied' });
+  await page.goto(guide('lisboa'));
+  const card = natasCard(page), plus = card.getByRole('button', { name: 'Sumar una nata a Nacho' });
+  const retry = card.getByRole('button', { name: 'Reintentar' });
+  await matchText(card, '.natas-status', /Sin permiso.*regla aún no esté publicada/u);
+  assert.ok(await plus.isDisabled());
+  await page.evaluate(() => { window.mockReadError = ''; });
+  await retry.tap();
+  await matchText(card, '.natas-total', 'Total: 0');
+  await page.evaluate(() => window.mockCounterSnapshot(null, { fromCache: true }));
+  await matchText(card, '.natas-status', 'Sin conexión');
+  assert.ok(await plus.isDisabled());
+  await page.evaluate(() => window.mockCounterSnapshot(null, {}));
+  await page.evaluate(() => { window.mockWriteError = 'unavailable'; });
+  await plus.tap();
+  await matchText(card, '.natas-status', 'Sin conexión');
+  assert.equal(await card.locator('.natas-total').innerText(), 'Total: 0');
+  await page.evaluate(() => { window.mockWriteError = 'permission-denied'; });
+  await plus.tap();
+  await matchText(card, '.natas-status', /Sin permiso.*regla aún no esté publicada/u);
+  assert.ok(await plus.isDisabled());
+  assert.equal(await page.evaluate(() => window.mockCounterEvents.filter(([kind]) => kind === 'commit').length), 0);
+});
+
+test('natas en Casa: usa el SDK autenticado del padre, no otro Google; un token REST solo no sirve', async t => {
+  for (const parentSdk of [true, false]) {
+    const { page } = await mobile(t, { parent: true, parentTrip: 'lisboa', parentSdk, role: 'guest', sharedDoc: natasDoc() });
+    await page.goto(`${origin}/casa/`);
+    const frame = page.frameLocator('iframe'), card = natasCard(frame);
+    await matchText(frame, '.hero h1', 'Lisboa ficticia');
+    assert.equal(await frame.locator('#sign-in').isVisible(), false);
+    if (parentSdk) {
+      await matchText(card, '.natas-total', 'Total: 0');
+      await card.getByRole('button', { name: '¡Natas para todos!' }).tap();
+      await matchText(card, '.natas-total', 'Total: 4');
+      assert.deepEqual(await page.evaluate(() => window.mockCounterEvents.find(([kind]) => kind === 'transaction')), ['transaction', 'casa']);
+      await page.evaluate(() => { window.casaOk = false; });
+      await matchText(frame, '#status', 'Sin sesión');
+      assert.equal(await card.count(), 0);
+      assert.deepEqual(await page.evaluate(() => window.mockCounterEvents.at(-1)), ['stop']);
+    } else {
+      await matchText(card, '.natas-status', 'Sin sesión de Firebase');
+      assert.ok(await card.getByRole('button', { name: '¡Natas para todos!' }).isDisabled());
+      assert.equal(await card.getByRole('link', { name: 'Abrir Lisboa fuera de Casa' }).isVisible(), true);
+    }
+    assert.equal(await frame.locator('html').evaluate(() => !!window.mockCounterEvents), false);
+  }
 });
 
 test('móvil: Casa heredada abre la guía privada sin Google y limpia la vista al perder la sesión', async t => {

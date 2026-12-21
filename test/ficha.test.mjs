@@ -13,6 +13,7 @@ import { applyHeroTheme } from '../viajes/ficha/shell.mjs';
 import { airportMilestone, FLIGHTAWARE, flightCountdown, flightLine, FR24, needsConfirm } from '../viajes/ficha/flight.mjs';
 import { fetchForecast, forecastText, weatherResult } from '../viajes/ficha/weather.mjs';
 import { compartir, detallesDia, textoDia } from '../viajes/ficha/compartir.mjs';
+import { natasMessage, natasStore } from '../viajes/ficha/natas.mjs';
 
 const inicio = '2032-04-04', fin = '2032-04-06';
 const trip = (id, fields = {}) => ({ id, inicio, fin, ficha: { activa: true }, ...fields });
@@ -282,6 +283,82 @@ test('tema y extras son opt-in y los tipos y textos pasan por listas fijas', () 
   assert.deepEqual(enabled.extras, { utiles: { diferencia: true, amanecer: null, atardecer: '20:30', entradas: false } });
   assert.doesNotMatch(JSON.stringify(enabled), /contador|onerror/);
   assert.equal(mapsHref('Calle de Papel 1'), 'https://www.google.com/maps/search/?api=1&query=Calle%20de%20Papel%201');
+});
+
+test('natas exige la bandera booleana y el ID Lisboa; no proyecta identidades ni documentos', () => {
+  const fake = '<style>body{display:none}</style>';
+  const ficha = { activa: true, tema: 'lisboa', participantes: ['Nombre Ficticio'], identidad: 'Identidad ficticia',
+    documentos: { pasaporte: 'Documento ficticio' }, css: fake, html: fake,
+    dias: [{ fecha: inicio, plan: ['Paseo', 'Pasaporte ficticio', 'Participantes: Nombre Ficticio', 'Identidad: Nombre Ficticio', fake] }] };
+  for (const id of ['lisboa', 'india', 'otro']) {
+    for (const natas of [undefined, false, 'true', 1, { activo: true }, true]) {
+      const data = selectTrip(doc(trip(id, { ficha: { ...ficha, extras: { natas, participantes: true, identidad: true } } })), id);
+      assert.deepEqual(data.extras, id === 'lisboa' && natas === true ? { natas: true } : {});
+      assert.deepEqual(data.dias[0].plan, ['Paseo']);
+      assert.doesNotMatch(JSON.stringify(data), /identidad|Ficticio|ficticio|pasaporte|participantes|style/iu);
+    }
+  }
+  const legacy = { id: 'lisboa', inicio, fin, ficha_lisboa: { extras: { natas: true } } };
+  assert.deepEqual(selectTrip(doc(legacy), 'lisboa').extras, { natas: true });
+  assert.deepEqual(selectTrip(doc({ ...legacy, ficha: { activa: true } }), 'lisboa').extras, {});
+});
+
+test('natas: suscripción solo confirmada y transacción reintentada con la versión más reciente', async () => {
+  const path = 'viajes_contadores/lisboa_natas', db = {}, timestamp = Symbol('serverTimestamp');
+  const zero = { gusito: 0, nacho: 0, alvaro: 0, molletito: 0 };
+  const snapshot = (data, metadata = {}) => ({ exists: () => !!data, data: () => data, metadata });
+  const attempts = [], commits = [], events = [];
+  let allowed = true, saved, notify, watchError, concurrent;
+  const store = natasStore({
+    doc: (instance, collection, id) => { assert.equal(instance, db); return `${collection}/${id}`; },
+    onSnapshot(ref, opts, next, error) {
+      assert.equal(ref, path);
+      assert.deepEqual(opts, { includeMetadataChanges: true });
+      notify = next; watchError = error;
+      return () => events.push('unsubscribe');
+    },
+    async runTransaction(instance, callback) {
+      assert.equal(instance, db);
+      const tx = {
+        get: async ref => { assert.equal(ref, path); return snapshot(saved); },
+        set: (ref, next, options) => {
+          assert.equal(ref, path);
+          assert.deepEqual(options, saved ? { merge: true } : undefined);
+          attempts.push({ ...Object.fromEntries(Object.keys(zero).map(key => [key, saved ? saved[key] + next[key].increment : next[key]])),
+            updatedAt: next.updatedAt });
+        }
+      };
+      await callback(tx);
+      if (concurrent) { saved = concurrent; concurrent = null; await callback(tx); }
+      saved = attempts.at(-1);
+      commits.push(saved);
+    }, increment: increment => ({ increment }), serverTimestamp: () => timestamp
+  }, db, () => allowed);
+  const unsubscribe = store.watch({ ready: next => events.push(next), offline: () => events.push('offline'),
+    error: cause => events.push(natasMessage(cause)) });
+  notify(snapshot(null, { fromCache: true }));
+  notify(snapshot(zero, { hasPendingWrites: true }));
+  notify(snapshot({ ...zero, gusito: '0' }));
+  notify(snapshot({ ...zero, identidad: 'no admitir' }));
+  watchError({ code: 'permission-denied' });
+  unsubscribe();
+  assert.deepEqual(events, ['offline', 'El contador tiene datos no válidos.', zero,
+    'Sin permiso para el contador. Puede que la regla aún no esté publicada.', 'unsubscribe']);
+  await assert.rejects(() => store.change('gusito', -1), { code: 'count-limit' });
+  await store.change('gusito', 1);
+  assert.deepEqual(saved, { ...zero, gusito: 1, updatedAt: timestamp });
+  await store.change('gusito', -1);
+  assert.deepEqual(saved, { ...zero, updatedAt: timestamp });
+  concurrent = { ...zero, nacho: 1 };
+  await store.change('all', 1);
+  assert.deepEqual(attempts.at(-2), { gusito: 1, nacho: 1, alvaro: 1, molletito: 1, updatedAt: timestamp });
+  assert.deepEqual(saved, { gusito: 1, nacho: 2, alvaro: 1, molletito: 1, updatedAt: timestamp });
+  saved = { ...zero, molletito: 500 };
+  await assert.rejects(() => store.change('all', 1), { code: 'count-limit' });
+  assert.throws(() => store.change('participantes', 1), { code: 'invalid-action' });
+  allowed = false;
+  assert.throws(() => store.change('nacho', 1), { code: 'unauthenticated' });
+  assert.equal(commits.length, 3);
 });
 
 function dayWithProse(value, lugar = value) {

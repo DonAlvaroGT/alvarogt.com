@@ -125,6 +125,34 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    match /viajes_contadores/{id} {
+      function natasAllowed() { return id == 'lisboa_natas' && viajesReader(); }
+      function natasKeys() { return ['gusito', 'nacho', 'alvaro', 'molletito']; }
+      function natasCount(value, max) { return value is int && value >= 0 && value <= max; }
+      function natasValid(max) {
+        let next = request.resource.data;
+        let keys = ['gusito', 'nacho', 'alvaro', 'molletito', 'updatedAt'];
+        return next.keys().hasAll(keys) && next.keys().hasOnly(keys)
+          && natasCount(next.gusito, max) && natasCount(next.nacho, max)
+          && natasCount(next.alvaro, max) && natasCount(next.molletito, max)
+          && next.updatedAt is timestamp && next.updatedAt == request.time;
+      }
+      function natasStep(next, previous) { return previous - 1 <= next && next <= previous + 1; }
+      function natasSteps() {
+        let next = request.resource.data;
+        let prior = resource.data;
+        return next.diff(prior).affectedKeys().hasAny(natasKeys())
+          && natasStep(next.gusito, prior.gusito) && natasStep(next.nacho, prior.nacho)
+          && natasStep(next.alvaro, prior.alvaro) && natasStep(next.molletito, prior.molletito);
+      }
+      allow get: if natasAllowed();
+      allow create: if natasAllowed() && natasValid(1)
+        && (request.resource.data.gusito + request.resource.data.nacho
+          + request.resource.data.alvaro + request.resource.data.molletito > 0);
+      allow update: if natasAllowed() && natasValid(500) && natasSteps();
+      allow list, delete: if false;
+    }
+
     // CrowPanel: GET de un documento (id = token). Sin listar la colección. Sin Google en el ESP.
     match /epaper/{id} {
       allow get: if true;

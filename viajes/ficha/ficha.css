@@ -68,4 +68,13 @@ h3{font-size:1.03rem;font-weight:750}
 .card dl div{display:grid;grid-template-columns:minmax(5.5rem,auto) 1fr;gap:.7rem;margin:.25rem 0}
 .card dt{font-weight:650}
 .card dd{margin:0}
+.card .natas-rows{list-style:none;padding:0;margin:.65rem 0}
+.natas-rows li{display:grid;grid-template-columns:minmax(0,1fr) 44px 2.25rem 44px;align-items:center;gap:.35rem}
+.natas-step{min-width:44px;padding:0;touch-action:manipulation}
+.natas-number{text-align:center;font-weight:750;font-variant-numeric:tabular-nums}
+.natas-all{width:100%;background:#ffce43;color:#122c4d;touch-action:manipulation}
+.card .natas-total{color:var(--muted);font-size:.85rem;margin-top:.4rem}
+.natas-status:empty,.natas-total:empty{display:none}
+.natas-retry{margin:.35rem .5rem .15rem 0}
+[data-card=natas] a{display:inline-flex;align-items:center;min-height:44px;color:var(--blue)}
 @media (min-width:44rem){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.day-picker{grid-template-columns:repeat(4,minmax(0,1fr))}}

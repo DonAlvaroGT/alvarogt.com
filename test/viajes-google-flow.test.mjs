@@ -10,6 +10,7 @@ import * as access from '../viajes/access.mjs';
 import * as share from '../viajes/ficha/compartir.mjs';
 import * as flight from '../viajes/ficha/flight.mjs';
 import * as weather from '../viajes/ficha/weather.mjs';
+import * as natas from '../viajes/ficha/natas.mjs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
@@ -81,7 +82,7 @@ async function mount([path, buttonId, statusId, source], { popupCode, redirect, 
     window, location, createGoogleLogin, googlePopupErrorMessage
   );
   const local = { 'google-access.mjs': { createViajesGoogle }, 'logic.mjs': path === '/viajes/' ? viajes : ficha, 'ficha/logic.mjs': ficha, 'clock.mjs': clock,
-    'access.mjs': access, 'compartir.mjs': share, 'flight.mjs': flight, 'weather.mjs': weather, 'shell.mjs': { mountShell() {} } };
+    'access.mjs': access, 'compartir.mjs': share, 'flight.mjs': flight, 'weather.mjs': weather, 'natas.mjs': natas, 'shell.mjs': { mountShell() {} } };
   const remote = { 'firebase-app.js': { initializeApp() {} }, 'firebase-auth.js': auth, 'firebase-firestore.js': firestore };
   const script = source
     .replace(/import\s+\{([^}]+)\}\s+from\s+['"]([^'"]+)['"];?/g, (_, bindings, url) =>
