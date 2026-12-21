@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { claimedCasaToken, parentCasa, readTravelDoc, viajeCasaToken } from '../viajes/access.mjs';
 import { civilInstant, clockText, madridDifference, sameOffset, sortSchedule, timeZone } from '../viajes/ficha/clock.mjs';
-import { adjacentDays, dayPickerLayout, guideLinks, mapsHref, resolveTrip, routeTrip, selectDay, selectTrip } from '../viajes/ficha/logic.mjs';
+import { address, adjacentDays, dayPickerLayout, guideLinks, hotelCoversNight, mapsHref, resolveTrip, routeTrip, selectDay, selectTrip, showDayCities } from '../viajes/ficha/logic.mjs';
 import { applyHeroTheme } from '../viajes/ficha/shell.mjs';
 import { airportMilestone, FLIGHTAWARE, flightCountdown, flightLine, FR24, needsConfirm } from '../viajes/ficha/flight.mjs';
 import { fetchForecast, forecastText, weatherResult } from '../viajes/ficha/weather.mjs';
@@ -18,6 +18,68 @@ import { natasMessage, natasStore } from '../viajes/ficha/natas.mjs';
 const inicio = '2032-04-04', fin = '2032-04-06';
 const trip = (id, fields = {}) => ({ id, inicio, fin, ficha: { activa: true }, ...fields });
 const doc = (...viajes) => ({ schema_version: 1, viajes });
+
+test('ciudad por día: prioridad, límites, estancias por fecha y vuelos sin plan', () => {
+  const dates = ['2032-04-04', '2032-04-05', '2032-04-06', '2032-04-07', '2032-04-08', '2032-04-09'];
+  const [a, b, c, d, e, f] = dates;
+  const ficha = { activa: true, dias: [
+    { fecha: a, ciudad: '  São  Tomé  ' }, { fecha: b, ciudad: 'Localizador QWERTY' },
+    { fecha: c, ciudad: 'Z'.repeat(41) }, { fecha: d, ciudad: 'Ciudad\u202e' }, { fecha: f, ciudad: '12 euros' }
+  ], vuelos: [{ fecha: e, codigo: 'ZZ42' }] };
+  const source = { fin: f, dias: [{ fecha: a, nombre: 'No prioritaria' },
+    { fecha: b, nombre: 'Ref. de reserva', donde: 'Lago Verde', label: 'No prioritaria' },
+    { fecha: c, label: 'Villa de Papel' }, { fecha: d, label: 'https://example.test/no' }],
+  estancias: [{ desde: d, hasta: e, nombre: 'Bahía Azul' }], lugar_principal: { lat: 1, lon: 2, nombre: 'Base general' } };
+  for (const [id, input] of [['papel', trip('papel', { ...source, ficha })], ['lisboa', {
+    ...source, id: 'lisboa', inicio, ficha_lisboa: { ...ficha, dias: ficha.dias.map(day => ({ ...day, tipo: 'centro' })) }
+  }]]) {
+    const data = selectTrip(doc(input), id);
+    assert.deepEqual(data.dias.map(day => day.ciudad), ['São Tomé', 'Lago Verde', 'Villa de Papel', 'Bahía Azul', 'Bahía Azul', undefined]);
+    assert.equal(data.dias[4].plan.length, 0);
+    assert.equal(showDayCities(data.dias), true);
+    assert.equal(showDayCities(data.dias.slice(0, 4)), false);
+  }
+  assert.equal(showDayCities(dates.map((fecha, i) => ({ fecha, ciudad: [undefined, 'Ciudad', 'ciudad'][i % 3] }))), false);
+  assert.equal(showDayCities(dates.map(fecha => ({ fecha }))), false);
+});
+
+test('noche de hotel: rangos civiles, entrada o fecha única, sin deducir por número de noches', () => {
+  const next = '2032-04-05';
+  const checks = [
+    [{ fecha_entrada: inicio, fecha_salida: fin }, [true, true, false]],
+    [{ fecha_entrada: next }, [false, true, false]],
+    [{ fecha: fin }, [false, false, true]],
+    [{ fecha_salida: fin }, [false, false, false]],
+    [{ fecha_entrada: inicio, fecha_salida: inicio }, [false, false, false]],
+    [{ fecha_entrada: fin, fecha_salida: inicio }, [false, false, false]],
+    [{ fecha_entrada: inicio, fecha_salida: '2032-02-31' }, [false, false, false]],
+    [{ noches: 2 }, [false, false, false]],
+    [null, [false, false, false]]
+  ];
+  for (const [hotel, expected] of checks) {
+    assert.deepEqual([inicio, next, fin].map(fecha => hotelCoversNight(hotel, fecha)), expected);
+  }
+  assert.equal(hotelCoversNight({ fecha: '2032-02-31' }, '2032-02-31'), false);
+  const reservas = [{ tipo: 'hotel', nombre: 'Papel', fecha: inicio, direccion: ' Calle de Papel １ ' },
+    { tipo: 'hotel', nombre: 'Lago', fecha_entrada: next, fecha_salida: fin, direccion: 'fake@example.test' },
+    { tipo: 'hotel', fecha_entrada: fin, fecha_salida: inicio }, { tipo: 'comida', nombre: 'Comida de papel', fecha: next }];
+  const data = selectTrip(doc(trip('papel', { ficha: { activa: true, reservas } })), 'papel');
+  assert.equal(data.hotel, null);
+  assert.deepEqual(data.hoteles.map(hotel => [hotel.nombre, hotel.direccion]), [['Papel', 'Calle de Papel 1'], ['Lago', null]]);
+  assert.deepEqual(data.hoteles.filter(hotel => hotelCoversNight(hotel, next)).map(hotel => hotel.nombre), ['Lago']);
+  assert.deepEqual(data.reservas.map(item => item.tipo), ['Comida']);
+  const legacy = selectTrip(doc({ id: 'lisboa', inicio, fin, ficha_lisboa: { hotel: { fecha: next } } }), 'lisboa');
+  assert.equal(hotelCoversNight(legacy.hotel, next), true);
+});
+
+test('dirección copiable y enlace usan la misma dirección filtrada', () => {
+  assert.equal(address('  Calle de Papel １  '), 'Calle de Papel 1');
+  assert.equal(new URL(mapsHref('  Calle de Papel １  ')).searchParams.get('query'), 'Calle de Papel 1');
+  for (const value of ['<b>Texto</b>', 'https://example.test', 'fake@example.test', 'Localizador QWERTY', '12 €', 'Calle?']) {
+    assert.equal(address(value), null);
+    assert.equal(mapsHref(value), null);
+  }
+});
 
 test('selector: umbral de cuatro días y vecinos sobre días disponibles, no sobre fechas consecutivas', () => {
   const dates = ['2032-04-04', '2032-04-06', '2032-04-08', '2032-04-11', '2032-04-12'];
