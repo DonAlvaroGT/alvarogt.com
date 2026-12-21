@@ -174,11 +174,11 @@ function liveClocks(view, data) {
     updateText(destination, sameOffset(zone, data.tz, now) ? '· Misma hora en destino' : `· Destino ${clockText(data.tz, now)}`);
   };
 }
-function infoCard(cards, title, name) {
+function infoCard(parent, title, name, before = null) {
   const card = el('section', null, 'card');
   card.dataset.card = name;
   card.append(el('h2', title));
-  cards.append(card);
+  parent.insertBefore(card, before);
   return card;
 }
 function facts(card, pairs) {
@@ -361,7 +361,9 @@ function render(data, session) {
     if (entradas) ul.append(el('li', 'Lleva las entradas en la app.'));
     card.append(ul);
   }
-  const natas = data.extras.natas === true ? infoCard(cards, 'Contador de natas', 'natas') : null;
+  const natas = data.extras.natas === true
+    ? infoCard(view.querySelector('.trip-content'), 'Contador de natas', 'natas', view.querySelector('.days'))
+    : null;
   app.replaceChildren(view);
   if (natas) stopNatas = mountNatas(natas, () => openNatas(session));
 }
