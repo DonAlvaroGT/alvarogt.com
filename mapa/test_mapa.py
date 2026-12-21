@@ -45,9 +45,10 @@ class MapaPageTests(unittest.TestCase):
 
     def test_auth_como_viajes(self):
         self.assertIn("casa_json", APP)
-        self.assertIn("viajes_casa", APP)
+        self.assertIn("doc: CASA_TRAVEL_DOC", APP)
+        self.assertIn("const token = await viajeCasaToken", APP)
         self.assertIn("casaDoc('viajes')", APP)
-        self.assertIn("__casaAuth", APP)
+        self.assertIn("parentCasa(window, location)", APP)
         self.assertIn("parentIdToken", APP)
         self.assertIn("classList.add('embedded')", APP)
         self.assertNotIn("manageViajesCasa", APP)

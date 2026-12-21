@@ -1,11 +1,17 @@
-const lisbonDay = new Intl.DateTimeFormat('en', {
-  timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit'
-});
+import { esPrivado } from '../logic.mjs?v=20261221';
+import { CASA_TRAVEL_DOC, TRAVEL_DOC } from '../access.mjs?v=20261221';
+import { localDate, MADRID, sortSchedule, timeZone } from './clock.mjs?v=20261221';
+
 const kinds = new Map([
-  ['llegada', 'Llegada'], ['centro', 'Centro'], ['belem', 'Belém'], ['vuelta', 'Vuelta']
+  ['llegada', 'Llegada'], ['vuelta', 'Vuelta'], ['visita', 'Visita'], ['estancia', 'Estancia'],
+  ['traslado', 'Traslado'], ['libre', 'Día libre']
 ]);
-const zones = new Map([['lisboa', 'hora de Lisboa'], ['madrid', 'hora de Madrid']]);
-const visits = new Map([['comida', 'Comida'], ['entrada', 'Entradas']]);
+const legacyKinds = new Map([['llegada', 'Llegada'], ['centro', 'Centro'], ['belem', 'Belém'], ['vuelta', 'Vuelta']]);
+const visits = new Map([['comida', 'Comida'], ['entrada', 'Entradas'], ['visita', 'Visita'], ['traslado', 'Traslado']]);
+// Registry of data-only presets. Unknown keys never become markup, URLs, CSS
+// selectors or imports. Nothing is selected by default.
+const themes = new Map([['oceano', 'oceano']]);
+const extras = new Map([['utiles', utilDetails]]);
 const PROSE_LIMIT = 800;
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const list = (value, limit) => Array.isArray(value) ? value.slice(0, limit) : [];
@@ -20,13 +26,6 @@ export function validDate(value) {
 function requestedDate(search) {
   const overrides = new URLSearchParams(search).getAll('fecha');
   return overrides.length === 1 ? validDate(overrides[0]) : null;
-}
-
-export function effectiveDate(search, now = new Date()) {
-  const override = requestedDate(search);
-  if (override) return override;
-  const parts = Object.fromEntries(lisbonDay.formatToParts(now).map(({ type, value }) => [type, value]));
-  return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
 // Defensa adicional, no sustituye la revisión de la ficha antes de subirla.
@@ -81,41 +80,32 @@ function place(value) {
   return nombre || descripcion || direccion ? { nombre, descripcion, direccion } : null;
 }
 
-function schedule(item, actividad = text(item?.actividad, PROSE_LIMIT)) {
-  if (!object(item) || !actividad || (item.zona !== undefined && !zones.has(item.zona))) return null;
+function schedule(item, legacy, actividad = text(item?.actividad, PROSE_LIMIT)) {
+  if (!object(item) || !actividad) return null;
+  const { zona } = item;
+  if (zona !== undefined && zona !== 'madrid' && zona !== (legacy ? 'lisboa' : 'viaje')) return null;
   const hora = time(item.hora);
-  return hora ? { actividad, hora, zona: item.zona === 'madrid' ? zones.get('madrid') : null } : null;
+  return hora ? { actividad, hora, zona: zona === 'madrid' ? 'hora de Madrid' : null } : null;
 }
 
-function day(value, inicio, fin) {
+function day(value, inicio, fin, tz, legacy) {
   if (!object(value)) return null;
   const fecha = tripDate(value.fecha, inicio, fin);
-  const tipo = kinds.get(value.tipo);
+  const tipo = legacy ? legacyKinds.get(value.tipo) : (kinds.get(value.tipo) ?? 'Día');
   if (!fecha || !tipo) return null;
-  const legacy = !Array.isArray(value.horarios);
-  const horarios = list(value.horarios, 24).map(item => schedule(item)).filter(Boolean);
+  const legacyPlan = !Array.isArray(value.horarios);
+  const horarios = list(value.horarios, 24).map(item => schedule(item, legacy)).filter(Boolean);
   const plan = list(typeof value.plan === 'string' ? [value.plan] : value.plan, 24).flatMap(item => {
     const actividad = text(object(item) ? item.actividad : item, PROSE_LIMIT);
     if (!actividad) return [];
-    const timed = legacy && schedule(item, actividad);
+    const timed = legacyPlan && schedule(item, legacy, actividad);
     if (timed) { horarios.push(timed); return []; }
     return [actividad];
   });
   const lugar = typeof value.lugar === 'string' ? text(value.lugar, PROSE_LIMIT) :
     list(object(value.lugar) ? [value.lugar] : value.lugar, 12).map(place).filter(Boolean);
-  return { fecha, tipo, plan, horarios: sortSchedule(fecha, horarios), tiempo: text(value.tiempo, 400),
+  return { fecha, tipo, plan, horarios: sortSchedule(fecha, horarios, tz), tiempo: text(value.tiempo, 400),
     lugar: Array.isArray(lugar) && !lugar.length ? null : lugar, manana: text(value.manana, 400) };
-}
-
-export function sortSchedule(fecha, entries) {
-  if (entries.length < 2) return entries;
-  const offset = madridDifference(fecha) * 60;
-  const lisbonMinutes = ({ hora, zona }) => {
-    if (!hora) return Infinity;
-    const [h, m] = hora.split(':').map(Number);
-    return h * 60 + m - (zona ? offset : 0);
-  };
-  return [...entries].sort((a, b) => lisbonMinutes(a) - lisbonMinutes(b));
 }
 
 function visit(value, inicio, fin) {
@@ -165,55 +155,93 @@ function flight(value) {
   return codigo && salida && llegada ? { codigo, salida, llegada } : null;
 }
 
-export const LISBOA_HREF = '/viajes/lisboa/';
-
-export function identifyLisboaTrip(payload) {
-  if (payload?.schema_version !== 1 || !Array.isArray(payload.viajes)) return { kind: 'incompatible' };
-  const matches = payload.viajes.filter(trip => trip?.id === 'lisboa');
-  if (!matches.length) return { kind: 'missing' };
-  if (matches.length !== 1) return { kind: 'incompatible' };
-  const [source] = matches;
-  const { inicio: from, fin: to } = source;
-  const inicio = validDate(from), fin = validDate(to);
-  if (!inicio || !fin || inicio > fin) return { kind: 'incompatible' };
-  return { kind: 'ready', source, inicio, fin };
+function validId(value) {
+  return typeof value === 'string' && value.length <= 96 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(value);
 }
 
-export function identifyLisboa(payload) {
-  const match = identifyLisboaTrip(payload);
-  if (match.kind !== 'ready') return match;
-  const ficha = match.source.ficha_lisboa;
-  if (ficha == null) return { kind: 'missing' };
-  return object(ficha) ? match : { kind: 'incompatible' };
+export function routeTrip(pathname, search) {
+  const ids = new URLSearchParams(search).getAll('viaje');
+  if (pathname === '/viajes/lisboa/') return ids.length ? null : 'lisboa';
+  return pathname === '/viajes/ficha/' && ids.length === 1 && validId(ids[0]) ? ids[0] : null;
 }
 
-export function lisboaCardHref(source, card) {
-  return source && source === card ? LISBOA_HREF : null;
+function activeFicha(source) {
+  // An explicit ficha of any shape takes precedence and fails closed unless
+  // active. Only the historic Lisboa payload is eligible for the adapter.
+  if (Object.hasOwn(source, 'ficha')) return object(source.ficha) && source.ficha.activa === true ?
+    { ficha: source.ficha, legacy: false } : null;
+  if (source.id !== 'lisboa' || !object(source.ficha_lisboa)) return null;
+  if (Object.hasOwn(source.ficha_lisboa, 'activa') && source.ficha_lisboa.activa !== true) return null;
+  return { ficha: source.ficha_lisboa, legacy: true };
 }
 
-export function readLisboaDocument(status, document) {
-  if (status === 401) return { kind: 'session' };
-  if (status === 403) return { kind: 'denied' };
-  if (status === 404) return { kind: 'document' };
-  if (status !== 200) return { kind: 'read' };
-  const body = document?.fields?.body?.stringValue;
-  if (typeof body !== 'string') return { kind: 'incompatible' };
-  let payload;
-  try { payload = JSON.parse(body); } catch { return { kind: 'incompatible' }; }
-  const result = identifyLisboa(payload);
-  return result.kind === 'ready' ? { kind: 'ready', data: projectLisboa(result) } : result;
+const validPayload = payload => payload?.schema_version === 1 && Array.isArray(payload.viajes);
+const matchesId = (payload, id) => payload.viajes.filter(source => source?.id === id);
+
+function identify(source, casa) {
+  if (!validId(source?.id)) return null;
+  if (!object(source) || esPrivado(source) !== casa) return null;
+  const inicio = validDate(source.inicio), fin = validDate(source.fin);
+  const activation = activeFicha(source);
+  return inicio && fin && inicio <= fin && activation ? { source, inicio, fin, ...activation } : null;
 }
 
-export function selectLisboa(payload) {
-  const result = identifyLisboa(payload);
-  return result.kind === 'ready' ? projectLisboa(result) : null;
+export function guideLinks(shared, casa) {
+  const links = new Map();
+  if (!validPayload(shared)) return links;
+  const byId = payload => {
+    const index = new Map();
+    if (validPayload(payload)) {
+      for (const source of payload.viajes) {
+        const id = source?.id;
+        if (validId(id)) index.set(id, index.has(id) ? null : source);
+      }
+    }
+    return index;
+  };
+  const familyIndex = byId(shared);
+  for (const [index, privateScope] of [[familyIndex, false], [byId(casa), true]]) {
+    for (const [id, source] of index) {
+      if (privateScope && familyIndex.has(id)) continue;
+      if (identify(source, privateScope)) links.set(source, `/viajes/ficha/?viaje=${encodeURIComponent(id)}`);
+    }
+  }
+  return links;
 }
 
-function projectLisboa({ source, inicio, fin }) {
-  const ficha = source.ficha_lisboa;
+export function selectTrip(payload, id, casa = false) {
+  if (!validPayload(payload) || !validId(id)) return null;
+  const matches = matchesId(payload, id);
+  const result = matches.length === 1 ? identify(matches[0], casa) : null;
+  return result ? projectTrip(result) : null;
+}
+
+// Only absence in a valid shared document can open the Casa branch. Never
+// probe it on a denial, a collision, an inactive shared ID or a family session.
+export async function resolveTrip({ read, id, casa = false, legacyRoute = false, signal }) {
+  if (!validId(id) || signal?.aborted || (legacyRoute && id !== 'lisboa')) return null;
+  const shared = await read(TRAVEL_DOC);
+  if (signal?.aborted || !validPayload(shared)) return null;
+  if (matchesId(shared, id).length) return selectTrip(shared, id);
+  if (!casa || legacyRoute) return null;
+  const privateDoc = await read(CASA_TRAVEL_DOC);
+  return signal?.aborted ? null : selectTrip(privateDoc, id, true);
+}
+
+function utilDetails(value) {
+  const util = {
+    diferencia: value?.diferencia_horaria === true,
+    amanecer: time(value?.amanecer), atardecer: time(value?.atardecer),
+    entradas: value?.entradas_app === true
+  };
+  return Object.values(util).some(Boolean) ? util : null;
+}
+
+function projectTrip({ source, inicio, fin, ficha, legacy }) {
+  const tz = timeZone(legacy && ficha.tz === undefined ? 'Europe/Lisbon' : ficha.tz);
   const seen = new Set();
   const dias = list(ficha.dias, 31).flatMap(entry => {
-    const normalized = day(entry, inicio, fin);
+    const normalized = day(entry, inicio, fin, tz, legacy);
     if (!normalized || seen.has(normalized.fecha)) return [];
     seen.add(normalized.fecha);
     return [normalized];
@@ -222,18 +250,22 @@ function projectLisboa({ source, inicio, fin }) {
   const reservas = list(ficha.reservas, 24);
   const single = (tipo, project) => {
     const matches = reservas.filter(item => item?.tipo === tipo);
-    return (matches.length === 1 ? project(matches[0], inicio, fin) : null) ?? project(ficha[tipo], inicio, fin);
+    return (matches.length === 1 ? project(matches[0], inicio, fin) : null) ?? (legacy ? project(ficha[tipo], inicio, fin) : null);
   };
-  const util = {
-    diferencia: ficha.util?.diferencia_horaria === true,
-    amanecer: time(ficha.util?.amanecer), atardecer: time(ficha.util?.atardecer),
-    entradas: ficha.util?.entradas_app === true
-  };
-  const present = value => Object.values(value).some(Boolean) ? value : null;
+  const enabled = {};
+  for (const [key, project] of extras) {
+    if ((object(ficha.extras) && Object.hasOwn(ficha.extras, key) && ficha.extras[key] === true) || (legacy && ficha.extras === undefined && key === 'utiles')) {
+      const value = project(ficha.util);
+      if (value) enabled[key] = value;
+    }
+  }
   return {
-    inicio, fin, grupo: text(ficha.grupo), personas: integer(ficha.personas, 1, 100),
+    inicio, fin, tz, legacy, titulo: text(ficha.titulo) ?? text(source.titulo) ?? (legacy ? 'Lisboa' : 'Guía de viaje'),
+    destino: text(ficha.destino), subtitulo: text(ficha.subtitulo), grupo: text(ficha.grupo),
+    personas: integer(ficha.personas, 1, 100), chips: list(ficha.chips, 8).map(item => text(item, 60)).filter(Boolean),
+    tema: themes.get(ficha.tema) ?? null, extras: enabled,
     dias, vuelos, reservas: reservas.map(item => visit(item, inicio, fin)).filter(Boolean),
-    hotel: single('hotel', hotelDetails), parking: single('parking', parkingDetails), util: present(util)
+    hotel: single('hotel', hotelDetails), parking: single('parking', parkingDetails)
   };
 }
 
@@ -244,17 +276,9 @@ export function itinerary(trip, fecha) {
 }
 
 export function selectDay(trip, search, now = new Date()) {
-  const hoy = effectiveDate('', now);
+  const hoy = localDate(trip.tz, now);
   const requested = requestedDate(search);
   const manual = requested ? itinerary(trip, requested).activo : null;
   const { dentro, activo } = itinerary(trip, hoy);
   return { hoy, dentro, manual: !!manual, dia: manual ?? activo ?? trip.dias[0] ?? null };
-}
-
-export function madridDifference(fecha) {
-  const instant = new Date(`${fecha}T12:00:00Z`);
-  const hour = timeZone => Number(new Intl.DateTimeFormat('en-GB', {
-    timeZone, hour: '2-digit', hourCycle: 'h23'
-  }).format(instant));
-  return hour('Europe/Madrid') - hour('Europe/Lisbon');
 }

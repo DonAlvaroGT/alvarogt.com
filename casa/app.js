@@ -811,19 +811,20 @@ async function setupGoogle(setStatus, markLogin, wasLogin, clearLogin) {
     const service = auth.getAuth(app);
     await auth.setPersistence(service, auth.browserLocalPersistence);
     const db = firestore.getFirestore(app);
-    let casaOk = false;
+    let casaUser = null;
+    const casaOk = () => !!casaUser && service.currentUser === casaUser;
     let plantasWatch = false;
     window.__casaAuth = {
       email: () => String((service.currentUser && service.currentUser.email) || '').toLowerCase(),
-      idToken: async () => (service.currentUser ? service.currentUser.getIdToken() : null),
-      ok: () => casaOk,
-      boardFirestore: () => casaOk ? { firestore: db, api: firestore } : null
+      idToken: async () => casaOk() ? casaUser.getIdToken() : null,
+      ok: casaOk,
+      boardFirestore: () => casaOk() ? { firestore: db, api: firestore } : null
     };
     const provider = new auth.GoogleAuthProvider();
 
     const houseAllowed = async () => {
       try {
-        await firestore.getDoc(firestore.doc(db, 'casa_json', 'go_data'));
+        await firestore.getDocFromServer(firestore.doc(db, 'casa_json', 'go_data'));
         return true;
       } catch {
         return false;
@@ -849,8 +850,10 @@ async function setupGoogle(setStatus, markLogin, wasLogin, clearLogin) {
 
     const enter = async (user) => {
       setStatus('Comprobando el acceso a Casa…');
-      if (await houseAllowed()) {
-        casaOk = true;
+      const allowed = await houseAllowed();
+      if (user !== service.currentUser) return;
+      if (allowed) {
+        casaUser = user;
         clearLogin();
         rememberAdult(user.email);
         setStatus(user.displayName || user.email);
@@ -858,7 +861,7 @@ async function setupGoogle(setStatus, markLogin, wasLogin, clearLogin) {
         watchPlantasCasa();
         return;
       }
-      casaOk = false;
+      casaUser = null;
       setStatus('Cuenta no autorizada');
       showGate();
       if (wasLogin()) {
@@ -900,7 +903,7 @@ async function setupGoogle(setStatus, markLogin, wasLogin, clearLogin) {
         expireTimer = 0;
       }
       if (!user) {
-        casaOk = false;
+        casaUser = null;
         if (liveShell()) {
           expireTimer = setTimeout(() => {
             expireTimer = 0;

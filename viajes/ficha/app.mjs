@@ -1,45 +1,34 @@
-import { mapsHref, madridDifference, readLisboaDocument, selectDay, sortSchedule } from './logic.mjs?v=20261220h';
+import { mapsHref, resolveTrip, routeTrip, selectDay } from './logic.mjs?v=20261221';
+import { madridDifference, sortSchedule } from './clock.mjs?v=20261221';
+import { claimedCasaToken, parentCasa, readTravelDoc } from '../access.mjs?v=20261221';
 import { createViajesGoogle } from '../google-access.mjs?v=20261220e';
+import { mountShell } from './shell.mjs?v=20261221';
 
+mountShell();
 const $ = selector => document.querySelector(selector);
 const gate = $('#gate'), app = $('#app'), status = $('#status');
 const signIn = $('#sign-in'), signOut = $('#sign-out'), retry = $('#retry');
 const embedded = window.parent !== window;
-const casaSession = Symbol('Casa');
-let project, google, login, googleUser = null, selectedSession, pending;
+const legacyRoute = location.pathname === '/viajes/lisboa/';
+$('#google-standalone').href = new URL(location.pathname, location.origin).href;
+let project, google, login, googleUser = null, selectedSession, selectedId, pending;
 let googleBusy = true;
 const syncSignInButton = () => { signIn.disabled = googleBusy || !google || !!pending; };
+const parentAccess = () => parentCasa(window, location);
+const parentOk = () => !!parentAccess();
+const currentSession = () => parentAccess()?.email ?? googleUser;
+const currentId = () => routeTrip(location.pathname, location.search);
+const unavailable = 'Guía no disponible.';
 
-function parentOk() {
-  try { return embedded && window.parent.location.origin === location.origin && !!window.parent.__casaAuth?.ok?.(); }
-  catch { return false; }
-}
-
-async function parentIdToken() {
-  try { return parentOk() ? await window.parent.__casaAuth?.idToken?.() : null; }
-  catch { return null; }
-}
-
-const currentSession = () => parentOk() ? casaSession : googleUser;
-
-const readMessages = {
-  session: 'No se ha podido validar la sesión de Google.',
-  denied: 'Firestore ha denegado la lectura con esta cuenta.',
-  document: 'No se encuentra el documento de Viajes.',
-  missing: 'La ficha de Lisboa aún no está disponible en Viajes.',
-  incompatible: 'Los datos de la ficha de Lisboa tienen un formato incompatible.',
-  read: 'No se ha podido leer la ficha de Lisboa.'
-};
-
-async function readTrip(session, signal) {
-  let token;
-  try { token = session === casaSession ? await parentIdToken() : await session.getIdToken(); }
-  catch { return { kind: 'session' }; }
-  if (!token || signal.aborted) return { kind: 'session' };
-  const url = `https://firestore.googleapis.com/v1/projects/${project}/databases/(default)/documents/casa_json/viajes`;
-  // La regla viajesReader() de Firestore aplica al ID token; no hay copia pública ni caché de ficha.
-  const response = await fetch(url, { signal, cache: 'no-store', credentials: 'omit', headers: { Authorization: `Bearer ${token}` } });
-  return readLisboaDocument(response.status, response.ok ? await response.json().catch(() => null) : null);
+async function readTrip(session, id, signal) {
+  const parent = parentAccess();
+  const isParent = parent?.email === session;
+  const authorized = isParent ? await parent.idToken() : !legacyRoute && await claimedCasaToken(session);
+  const token = authorized || (!isParent && await session.getIdToken());
+  const isCurrent = () => !signal.aborted && session === currentSession() && id === currentId();
+  if (!token || !isCurrent()) return null;
+  return resolveTrip({ id, casa: !!authorized, legacyRoute, signal,
+    read: doc => isCurrent() ? readTravelDoc({ doc, project, token, signal, request: fetch }) : null });
 }
 
 const dateFormat = new Intl.DateTimeFormat('es-ES', { timeZone: 'UTC', day: 'numeric', month: 'short' });
@@ -102,7 +91,7 @@ function placeItem({ nombre, descripcion, direccion }) {
   if (address) item.append(address);
   return item;
 }
-function daySections(card, day, hotel, reservas) {
+function daySections(card, day, hotel, reservas, tz) {
   if (day?.plan.length || hotel) {
     const plan = el('div');
     if (day?.plan.length) {
@@ -116,7 +105,7 @@ function daySections(card, day, hotel, reservas) {
   const entries = [...(day?.horarios ?? []), ...reservas];
   if (entries.length) {
     const ul = el('ul', null, 'schedule');
-    ul.append(...sortSchedule(day.fecha, entries).map(entry => scheduleItem({ ...entry, fecha: null })));
+    ul.append(...sortSchedule(day.fecha, entries, tz).map(entry => scheduleItem({ ...entry, fecha: null })));
     daySection(card, 'Horarios', 'horarios', ul);
   }
   for (const [field, title] of [['tiempo', 'Tiempo'], ['lugar', 'Qué hay en el lugar'], ['manana', 'Mañana']]) {
@@ -147,7 +136,12 @@ function facts(card, pairs) {
   card.append(dl);
 }
 let refreshDay;
-window.addEventListener('popstate', () => refreshDay?.());
+window.addEventListener('popstate', () => {
+  if (selectedId !== currentId()) void syncSession();
+  else refreshDay?.();
+});
+document.addEventListener('visibilitychange', () => refreshDay?.());
+setInterval(() => refreshDay?.(), 30000);
 
 function dayPicker(view, data) {
   const picker = view.querySelector('.day-picker');
@@ -158,7 +152,9 @@ function dayPicker(view, data) {
   const content = view.querySelector('.day-content');
   const auto = view.querySelector('.day-auto');
   const buttons = new Map();
+  let painted;
   function navigate(fecha) {
+    if (selectedId !== currentId()) { void syncSession(); return; }
     const url = new URL(location.href);
     if (fecha) url.searchParams.set('fecha', fecha);
     else url.searchParams.delete('fecha');
@@ -180,6 +176,9 @@ function dayPicker(view, data) {
   refreshDay = () => {
     const { dia, hoy, dentro, manual } = selectDay(data, location.search);
     const fecha = dia?.fecha ?? hoy;
+    const key = `${fecha}/${hoy}/${manual}`;
+    if (key === painted) return;
+    painted = key;
     const isToday = dentro && fecha === hoy;
     for (const [key, button] of buttons) button.setAttribute('aria-pressed', String(key === dia?.fecha));
     auto.setAttribute('aria-pressed', String(!manual));
@@ -189,7 +188,7 @@ function dayPicker(view, data) {
     date.replaceChildren(timeEl(fecha, dateLabel(fecha)));
     if (dia) date.append(` · ${dia.tipo}`);
     content.replaceChildren();
-    daySections(content, dia, isToday ? data.hotel : null, dia ? data.reservas.filter(item => item.fecha === fecha) : []);
+    daySections(content, dia, isToday ? data.hotel : null, dia ? data.reservas.filter(item => item.fecha === fecha) : [], data.tz);
     if (!content.childElementCount) content.append(el('p', 'No hay detalles para este día.'));
   };
   refreshDay();
@@ -197,13 +196,19 @@ function dayPicker(view, data) {
 
 function render(data) {
   const view = $('#trip-view').content.cloneNode(true);
-  const group = view.querySelector('.group');
-  if (data.grupo) { group.textContent = data.grupo; group.hidden = false; }
+  view.querySelector('.hero h1').textContent = data.titulo;
+  for (const [selector, value] of [['.destination', data.destino], ['.subtitle', data.subtitulo], ['.group', data.grupo]]) {
+    const node = view.querySelector(selector);
+    if (value) { node.textContent = value; node.hidden = false; }
+  }
+  if (data.tema) view.querySelector('.hero').dataset.theme = data.tema;
+  view.querySelector('.time-note').textContent = `Hora del viaje (${data.tz}), salvo indicación.`;
   const chips = view.querySelector('.chips');
   const [from, to] = [dateOf(data.inicio), dateOf(data.fin)];
   const dates = new Intl.DateTimeFormat('es-ES', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
   chips.append(el('li', dates.formatRange(from, to)));
   if (data.personas) chips.append(el('li', `${data.personas} ${data.personas === 1 ? 'persona' : 'personas'}`));
+  chips.append(...data.chips.map(value => el('li', value)));
   dayPicker(view, data);
 
   const cards = view.querySelector('.cards');
@@ -223,11 +228,11 @@ function render(data) {
   }
   if (data.parking) {
     const { ubicacion, direccion, entrega, recogida, fecha_entrega, fecha_recogida } = data.parking;
-    const card = infoCard(cards, 'Parking · T4', 'parking');
+    const card = infoCard(cards, data.legacy ? 'Parking · T4' : 'Parking', 'parking');
     facts(card, [['Ubicación', ubicacion], ['Dirección', addressLine(direccion)],
       ['Entrega', dateAndTime(fecha_entrega, entrega)], ['Recogida', dateAndTime(fecha_recogida, recogida)]]);
-    if (entrega || recogida) card.append(el('p', 'Horas locales de la T4.'));
-    card.append(el('p', 'Acuérdate de llevar el QR.'));
+    if (entrega || recogida) card.append(el('p', data.legacy ? 'Horas locales de la T4.' : 'Horas locales del parking.'));
+    if (data.legacy) card.append(el('p', 'Acuérdate de llevar el QR.'));
   }
   const otherReservations = data.reservas.filter(item => !data.dias.some(day => day.fecha === item.fecha));
   if (otherReservations.length) {
@@ -235,19 +240,21 @@ function render(data) {
     ul.append(...otherReservations.map(scheduleItem));
     infoCard(cards, 'Reservas', 'reservas').append(ul);
   }
-  if (data.util) {
-    const { diferencia, amanecer, atardecer, entradas } = data.util;
+  if (data.extras.utiles) {
+    const { diferencia, amanecer, atardecer, entradas } = data.extras.utiles;
     const card = infoCard(cards, 'Útiles', 'util'), ul = el('ul');
     if (diferencia) {
-      const hours = madridDifference(data.inicio);
-      ul.append(el('li', hours === 0 ? 'Lisboa y Madrid tienen la misma hora.' :
-        `Lisboa: ${Math.abs(hours)} ${Math.abs(hours) === 1 ? 'hora' : 'horas'} ${hours > 0 ? 'menos' : 'más'} que Madrid.`));
+      const offset = madridDifference(data.inicio, data.tz);
+      const hours = Math.floor(Math.abs(offset) / 60), minutes = Math.abs(offset) % 60;
+      const label = [hours ? `${hours} h` : '', minutes ? `${minutes} min` : ''].filter(Boolean).join(' ');
+      ul.append(el('li', offset === 0 ? 'El destino y Madrid tienen la misma hora.' :
+        `En destino: ${label} ${offset > 0 ? 'menos' : 'más'} que en Madrid al inicio del viaje.`));
     }
     if (amanecer || atardecer) {
       const sun = el('li');
       if (amanecer) sun.append('Amanecer: ', timeEl(amanecer));
       if (atardecer) sun.append(amanecer ? ' · Puesta de sol: ' : 'Puesta de sol: ', timeEl(atardecer));
-      sun.append(' (Lisboa)');
+      sun.append(' (hora del viaje)');
       ul.append(sun);
     }
     if (entradas) ul.append(el('li', 'Lleva las entradas en la app.'));
@@ -271,31 +278,34 @@ function showGate(message) {
 async function syncSession(force = false) {
   if (!project) return;
   const session = currentSession();
-  if (!force && session === selectedSession) return;
+  const id = currentId();
+  if (!force && session === selectedSession && id === selectedId) return;
   selectedSession = session;
+  selectedId = id;
   pending?.abort();
   pending = null;
   if (!session) {
     showGate(google ? 'Sin sesión' : 'Acceso · Google no disponible');
     return;
   }
+  if (!id) { showGate(unavailable); return; }
   login?.reset();
   const request = new AbortController();
   pending = request;
   showGate('Cargando la ficha…');
   try {
-    const result = await readTrip(session, request.signal);
-    if (request.signal.aborted || session !== currentSession()) return;
+    const data = await readTrip(session, id, request.signal);
+    if (request.signal.aborted || session !== currentSession() || id !== currentId()) return;
     pending = null;
-    if (result.kind !== 'ready') { showGate(readMessages[result.kind]); return; }
-    render(result.data);
+    if (!data) { showGate(unavailable); return; }
+    render(data);
     app.hidden = false;
     gate.hidden = true;
-    signOut.hidden = session === casaSession;
+    signOut.hidden = parentOk();
   } catch {
-    if (request.signal.aborted || session !== currentSession()) return;
+    if (request.signal.aborted || session !== currentSession() || id !== currentId()) return;
     pending = null;
-    showGate(readMessages.read);
+    showGate(unavailable);
   }
 }
 

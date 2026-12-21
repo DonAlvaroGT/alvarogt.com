@@ -1,3 +1,4 @@
+import { CASA_TRAVEL_DOC, parentCasa, readTravelDoc, viajeCasaToken } from '../viajes/access.mjs?v=20261221';
 import {
   ymdMadrid,
   mergeViajes,
@@ -7,7 +8,7 @@ import {
   yearsOf,
   filtrarViajes,
   pinKind,
-} from './logic.mjs?v=20261016a';
+} from './logic.mjs?v=20261221';
 
 export const HOSTS = [
   'localhost',
@@ -34,22 +35,20 @@ let layerGroup = null;
 let filtro = 'todos';
 let anio = 'todos';
 let started = false;
+let accessGeneration = 0;
 
 const $ = (sel) => document.querySelector(sel);
 
 function parentEmail() {
-  if (!embedded) return '';
-  try { return String(window.parent.__casaAuth?.email?.() || '').toLowerCase(); } catch { return ''; }
+  return parentCasa(window, location)?.email ?? '';
 }
 
 async function parentIdToken() {
-  if (!embedded) return null;
-  try { return await window.parent.__casaAuth?.idToken?.() || null; } catch { return null; }
+  try { return await parentCasa(window, location)?.idToken() || null; } catch { return null; }
 }
 
 function parentOk() {
-  if (!embedded) return false;
-  try { return !!window.parent.__casaAuth?.ok?.(); } catch { return false; }
+  return !!parentCasa(window, location);
 }
 
 export async function loadFirebaseConfig() {
@@ -59,9 +58,9 @@ export async function loadFirebaseConfig() {
 }
 
 async function casaDoc(id) {
-  if (fsApi && db) {
+  if (fsApi && db && !parentOk()) {
     try {
-      const snap = await fsApi.getDoc(fsApi.doc(db, 'casa_json', id));
+      const snap = await fsApi.getDocFromServer(fsApi.doc(db, 'casa_json', id));
       if (!snap.exists()) throw new Error('missing');
       const body = snap.data().body;
       if (typeof body !== 'string') throw new Error('body');
@@ -83,13 +82,8 @@ async function casaDoc(id) {
 }
 
 async function loadViajesCasa() {
-  try {
-    const doc = await casaDoc('viajes_casa');
-    if (doc && doc.schema_version === 1) return doc;
-    return null;
-  } catch {
-    return null;
-  }
+  const token = await viajeCasaToken(window, location, authService);
+  return token ? readTravelDoc({ doc: CASA_TRAVEL_DOC, project: fsProject, token }) : null;
 }
 
 function pinIcon(kind) {
@@ -176,16 +170,20 @@ function renderYears() {
 async function startApp() {
   if (started) return;
   started = true;
+  const generation = accessGeneration;
   let payload = null;
   try {
     payload = await casaDoc('viajes');
   } catch {
     payload = null;
   }
+  if (generation !== accessGeneration) return;
   if (!payload || payload.schema_version !== 1 || !Array.isArray(payload.viajes)) {
     data = { viajes: [] };
   } else {
-    data = mergeViajes(payload, await loadViajesCasa());
+    const house = await loadViajesCasa();
+    if (generation !== accessGeneration) return;
+    data = mergeViajes(payload, house);
   }
   $('#gate').hidden = true;
   $('#app').hidden = false;
@@ -195,6 +193,7 @@ async function startApp() {
 }
 
 function showGate(msg) {
+  accessGeneration++;
   started = false;
   data = null;
   clearMap();
@@ -252,7 +251,9 @@ async function boot() {
     const provider = new auth.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     const enter = async (user) => {
-      if (!(await viajesAllowed())) {
+      const allowed = await viajesAllowed();
+      if (user !== service.currentUser) return;
+      if (!allowed) {
         auth.signOut(service);
         setStatus('Cuenta no autorizada');
         showGate('Cuenta no autorizada');
@@ -266,8 +267,9 @@ async function boot() {
       return true;
     };
     auth.onAuthStateChanged(service, (user) => {
+      if (started) showGate();
+      if (enterFromParent()) return;
       if (!user) {
-        if (enterFromParent()) return;
         showGate('Inicia sesión');
         return;
       }

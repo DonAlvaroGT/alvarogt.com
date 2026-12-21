@@ -20,5 +20,6 @@ deporte/deporte.json
 **/tablongo-firebase-adminsdk.json
 go.env
 **/__pycache__/
+/node_modules/
 tablon/functions/node_modules/
 tablon/functions/package-lock.json
