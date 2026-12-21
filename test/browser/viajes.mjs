@@ -530,6 +530,7 @@ test('natas móvil: denegación, regla pendiente, errores de red y reintento sin
 test('natas en Casa: usa el SDK autenticado del padre, no otro Google; un token REST solo no sirve', async t => {
   for (const parentSdk of [true, false]) {
     const { page } = await mobile(t, { parent: true, parentTrip: 'lisboa', parentSdk, role: 'guest', sharedDoc: natasDoc() });
+    await page.clock.install({ time: new Date('2032-04-03T19:00:00Z') });
     await page.goto(`${origin}/casa/`);
     const frame = page.frameLocator('iframe'), card = natasCard(frame);
     await matchText(frame, '.hero h1', 'Lisboa ficticia');
@@ -540,6 +541,8 @@ test('natas en Casa: usa el SDK autenticado del padre, no otro Google; un token 
       await matchText(card, '.natas-total', 'Total: 4');
       assert.deepEqual(await page.evaluate(() => window.mockCounterEvents.find(([kind]) => kind === 'transaction')), ['transaction', 'casa']);
       await page.evaluate(() => { window.casaOk = false; });
+      // Fuerza el siguiente sondeo, aunque Chromium ralentice los temporizadores del iframe.
+      await page.clock.runFor(1000);
       await matchText(frame, '#status', 'Sin sesión');
       assert.equal(await card.count(), 0);
       assert.deepEqual(await page.evaluate(() => window.mockCounterEvents.at(-1)), ['stop']);
@@ -826,4 +829,157 @@ test('secciones presentes, anclas estables y timeline legible con horas, activid
   await matchText(page, '.hero h1', 'Guía sin secciones');
   assert.equal(await nav.count(), 0);
   assert.ok(await page.locator('.day-steps').isHidden());
+});
+
+test('ciudades solo en tira multiciudad, con etiquetas seguras en ficha común y Lisboa legado', async t => {
+  const dates = [date, next, '2032-04-06', '2032-04-07', '2032-04-08'];
+  const cities = ['Villa de Papel', 'fake@example.test', undefined, 'Localizador QWERTY', undefined];
+  const dias = dates.map((fecha, i) => ({ fecha, tipo: 'llegada', ciudad: cities[i], plan: 'Plan ficticio' }));
+  const fields = { fin: dates.at(-1), dias: [{ fecha: date, nombre: 'Descartada' }, { fecha: next, donde: 'Lago Verde' },
+    { fecha: dates[2], label: 'Bahía Azul' }], estancias: [{ desde: dates[3], hasta: dates[3], nombre: 'Puerto de Papel' }] };
+  const { page } = await mobile(t, { sharedDoc: doc(
+    trip('multiciudad', 'Guía multiciudad', { activa: true, tema: 'india', dias }, fields),
+    { id: 'lisboa', inicio: date, ...fields, ficha_lisboa: { dias } },
+    trip('una-ciudad', 'Guía de una ciudad', { activa: true, dias: dias.map(day => ({ ...day, ciudad: 'Villa de Papel' })) }, { fin: fields.fin }),
+    trip('cuadricula', 'Guía corta', { activa: true, dias: dias.slice(0, 4) }, fields)) });
+  const picker = page.locator('.day-picker');
+  for (const route of [guide('multiciudad'), `${origin}${legacy}`, guide('lisboa')]) {
+    const requests = fichaRequests(page);
+    await page.goto(route);
+    await picker.waitFor();
+    assert.equal(await picker.getAttribute('data-layout'), 'strip');
+    assert.deepEqual(await picker.locator('.day-city').allTextContents(), ['Villa de Papel', 'Lago Verde', 'Bahía Azul', 'Puerto de Papel']);
+    assert.equal(await picker.getByRole('button', { name: /Llegada · Villa de Papel/u }).count(), 1);
+    assert.doesNotMatch(await picker.innerText(), /Descartada|QWERTY|@/u);
+    for (const asset of ['app.mjs', 'logic.mjs', 'ficha.css']) {
+      assert.equal(requests.find(url => url.pathname === `${generic}${asset}`)?.searchParams.get('v'), '20261221j');
+    }
+  }
+  for (const [id, layout] of [['una-ciudad', 'strip'], ['cuadricula', 'grid']]) {
+    await page.goto(guide(id));
+    await picker.waitFor();
+    assert.equal(await picker.getAttribute('data-layout'), layout);
+    assert.equal(await picker.locator('.day-city').count(), 0);
+    assert.equal(await picker.getByRole('button', { name: /Villa de Papel/u }).count(), 0);
+  }
+});
+
+test('Esta noche sigue el selector, Anterior, Siguiente y Hoy; no marca una salida o un hotel sin fecha', async t => {
+  const [a, b, c, d, e, f] = [date, next, '2032-04-06', '2032-04-07', '2032-04-08', '2032-04-09'];
+  const dias = [a, b, c, d, e, f].map(fecha => ({ fecha, tipo: 'centro', plan: 'Plan ficticio' }));
+  const { page } = await mobile(t, { sharedDoc: doc(trip('hoteles', 'Guía con alojamientos', { activa: true, dias, reservas: [
+    { tipo: 'hotel', nombre: 'Hotel del Lago', fecha_entrada: b, fecha_salida: d },
+    { tipo: 'hotel', nombre: 'Hotel del Río', fecha_entrada: d },
+    { tipo: 'hotel', nombre: 'Hotel del Puerto', fecha: e },
+    { tipo: 'hotel', nombre: 'Hotel sin fecha', noches: 2 },
+    { tipo: 'hotel', nombre: 'Hotel solo salida', fecha_salida: f },
+    { tipo: 'hotel', nombre: 'Hotel de día', fecha_entrada: f, fecha_salida: f },
+    { tipo: 'visita', nombre: 'Museo de Papel', fecha: a }
+  ] }, { fin: f }), { id: 'lisboa', inicio: a, fin: f, ficha_lisboa: { dias,
+    hotel: { nombre: 'Hotel de Papel', fecha_entrada: a, fecha_salida: c }
+  } }) });
+  await page.clock.setFixedTime(new Date(`${date}T12:00:00Z`));
+  const button = name => page.getByRole('button', { name, exact: true });
+  const select = i => page.locator('.day-choice').nth(i).click();
+  const badge = page.getByText('Esta noche', { exact: true });
+  async function night(name) {
+    if (!name) { assert.equal(await badge.count(), 0); return; }
+    await badge.waitFor({ state: 'visible' });
+    assert.equal(await badge.count(), 1);
+    assert.equal(await page.locator('.night-hotel strong').innerText(), name);
+    assert.match(await page.locator('.night-hotel').ariaSnapshot(), /Esta noche/u);
+  }
+  await page.goto(guide('hoteles'));
+  await matchText(page, '.schedule', 'Museo de Papel');
+  await night(null);
+  await select(1);
+  await night('Hotel del Lago');
+  await button('Siguiente').click();
+  await night('Hotel del Lago');
+  await button('Siguiente').click();
+  await night('Hotel del Río');
+  await button('Anterior').click();
+  await night('Hotel del Lago');
+  await select(4);
+  await night('Hotel del Puerto');
+  await button('Siguiente').click();
+  await night(null);
+  await button('Hoy automático').click();
+  assert.equal(page.url(), guide('hoteles'));
+  await night(null);
+  for (const route of [`${origin}${legacy}`, guide('lisboa')]) {
+    await page.goto(route);
+    await night('Hotel de Papel');
+    await button('Siguiente').click();
+    await night('Hotel de Papel');
+    await button('Siguiente').click();
+    await night(null);
+    await button('Hoy automático').click();
+    await night('Hotel de Papel');
+  }
+});
+
+test('Copiar dirección: API, selección de respaldo y fallo sin falso éxito a 320/393 px', async t => {
+  const filtered = 'Calle de Papel 1';
+  const { page } = await mobile(t, { sharedDoc: doc(trip('copia', 'Guía de copia', {
+    activa: true, dias: [{ fecha: date, lugar: [
+      { nombre: 'Patio de Papel', direccion: ' Calle de Papel １ ' }, { nombre: 'Patio sin dirección', direccion: 'fake@example.test' }
+    ] }, { fecha: next }], reservas: [
+      { tipo: 'comida', nombre: 'Mesa del Lago', fecha: date, hora: '13:00', direccion: 'Avenida del Parque de los Castillos Imaginarios 15' },
+      { tipo: 'hotel', nombre: 'Hotel de Papel', fecha: date, direccion: 'Plaza de Papel 2' },
+      { tipo: 'parking', ubicacion: 'Zona de papel', direccion: 'Avenida del Lago 4' }
+    ]
+  })) });
+  await page.addInitScript(() => {
+    window.copyMode = 'api';
+    window.copiedTexts = [];
+    Object.defineProperty(navigator, 'clipboard', { get: () => window.copyMode === 'unavailable' ? undefined : {
+      async writeText(text) {
+        if (window.copyMode !== 'api') throw new Error('Bloqueado');
+        window.copiedTexts.push(text);
+      }
+    } });
+    document.addEventListener('copy', event => {
+      // Real Chromium copy command, with the system clipboard left untouched.
+      const field = document.activeElement;
+      window.copiedTexts.push(field.value.slice(field.selectionStart, field.selectionEnd));
+      event.preventDefault();
+    });
+  });
+  await page.goto(dayUrl(guide('copia'), date));
+  const row = page.locator('[data-field="lugar"] li').filter({ hasText: 'Patio de Papel' }).locator('.address');
+  const copy = row.getByRole('button', { name: 'Copiar dirección', exact: true });
+  const status = row.locator('[aria-live=polite]');
+  await copy.waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Copiar dirección' }).count(), 5);
+  assert.equal(await page.locator('li').filter({ hasText: 'Patio sin dirección' }).locator('.address').count(), 0);
+  for (const width of [320, 393]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.ok(await page.locator('.address').evaluateAll(rows => document.documentElement.scrollWidth <= innerWidth && rows.every(row => {
+      const bounds = row.getBoundingClientRect(), button = row.querySelector('button').getBoundingClientRect();
+      return getComputedStyle(row).flexWrap === 'wrap' && row.scrollWidth <= Math.ceil(bounds.width) &&
+        button.width >= 44 && button.height >= 44 && button.left >= bounds.left && button.right <= bounds.right + 1;
+    })), `${width}px: dirección, Maps y Copiar caben incluso en el horario`);
+  }
+  await copy.press('Enter');
+  await matchText(row, 'button', 'Copiada');
+  assert.equal(await status.textContent(), 'Dirección copiada.');
+  assert.deepEqual(await page.evaluate(() => copiedTexts), [filtered]);
+  await page.waitForFunction(() => document.querySelector('[data-field="lugar"] .address-copy').textContent === 'Copiar', null, { timeout: 3000 });
+  assert.equal(await status.textContent(), '');
+  for (const mode of ['unavailable', 'rejected']) {
+    await page.evaluate(mode => { window.copyMode = mode; }, mode);
+    await copy.click();
+    await matchText(row, 'button', 'Copiada');
+    assert.ok(await row.getByRole('textbox').isHidden());
+  }
+  assert.deepEqual(await page.evaluate(() => copiedTexts), [filtered, filtered, filtered]);
+  await page.evaluate(() => { document.execCommand = () => false; });
+  await copy.click();
+  await matchText(row, '[aria-live=polite]', 'No se ha podido copiar');
+  assert.equal(await copy.innerText(), 'Copiar');
+  const manual = row.getByRole('textbox', { name: 'Dirección para copiar manualmente' });
+  assert.deepEqual(await manual.evaluate(field => [field === document.activeElement, field.readOnly,
+    field.value.slice(field.selectionStart, field.selectionEnd)]), [true, true, filtered]);
+  assert.deepEqual(await page.evaluate(() => copiedTexts), [filtered, filtered, filtered]);
 });

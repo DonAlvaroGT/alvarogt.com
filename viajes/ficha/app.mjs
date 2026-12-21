@@ -1,4 +1,4 @@
-import { adjacentDays, dayPickerLayout, mapsHref, resolveTrip, routeTrip, selectDay } from './logic.mjs?v=20261221i';
+import { address, adjacentDays, dayPickerLayout, hotelCoversNight, mapsHref, resolveTrip, routeTrip, selectDay, showDayCities } from './logic.mjs?v=20261221j';
 import { clockText, madridDifference, sameOffset, sortSchedule } from './clock.mjs?v=20261221f';
 import { claimedCasaToken, parentCasa, readTravelDoc } from '../access.mjs?v=20261221';
 import { createViajesGoogle } from '../google-access.mjs?v=20261220e';
@@ -75,15 +75,61 @@ function daySection(card, title, field, content) {
   section.append(el('h3', title), content);
   card.append(section);
 }
-function addressLine(address) {
-  const href = mapsHref(address);
-  if (!href) return null;
-  const line = el('span', address, 'address');
+function addressLine(value) {
+  const clean = address(value);
+  if (!clean) return null;
+  const line = el('span', null, 'address');
   const link = el('a', 'Ver en Google Maps');
-  link.href = href;
+  link.href = mapsHref(clean);
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
-  line.append(' ', link);
+  const copy = el('button', 'Copiar', 'address-copy');
+  copy.type = 'button';
+  copy.setAttribute('aria-label', 'Copiar dirección');
+  const status = el('span', null, 'address-status');
+  status.setAttribute('aria-live', 'polite');
+  const manual = el('textarea', null, 'address-manual');
+  manual.setAttribute('aria-label', 'Dirección para copiar manualmente');
+  manual.value = clean;
+  manual.readOnly = true;
+  manual.rows = 2;
+  manual.hidden = true;
+  let reset, busy = false;
+  copy.addEventListener('click', async () => {
+    if (busy) return;
+    busy = true;
+    clearTimeout(reset);
+    copy.textContent = 'Copiar';
+    status.textContent = '';
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(clean);
+        copied = true;
+      }
+    } catch { /* prueba la selección local */ }
+    busy = false;
+    if (!line.isConnected) return;
+    if (!copied) {
+      manual.hidden = false;
+      manual.focus({ preventScroll: true });
+      manual.select();
+      try { copied = document.execCommand('copy') === true; } catch { /* deja la dirección seleccionada */ }
+    }
+    if (!copied) {
+      status.textContent = 'No se ha podido copiar. Copia la dirección seleccionada.';
+      return;
+    }
+    if (document.activeElement === manual) copy.focus({ preventScroll: true });
+    manual.hidden = true;
+    copy.textContent = 'Copiada';
+    status.textContent = 'Dirección copiada.';
+    reset = setTimeout(() => {
+      copy.textContent = 'Copiar';
+      status.textContent = '';
+    }, 2000);
+  });
+  line.append(el('span', clean, 'address-text'), link, copy, manual, status);
   return line;
 }
 function dateAndTime(fecha, hora) {
@@ -118,16 +164,24 @@ function placeItem({ nombre, descripcion, direccion }) {
   if (address) item.append(address);
   return item;
 }
-function daySections(card, day, hotel, reservas, tz, fecha) {
-  if (day?.plan.length || hotel) {
-    const plan = el('div');
-    if (day?.plan.length) {
-      const ul = el('ul');
-      ul.append(...day.plan.map(actividad => el('li', actividad)));
-      plan.append(ul);
+function daySections(card, day, hotels, reservas, tz, fecha) {
+  if (day?.plan.length) {
+    const ul = el('ul');
+    ul.append(...day.plan.map(actividad => el('li', actividad)));
+    daySection(card, 'Plan', 'plan', ul);
+  }
+  if (hotels.length) {
+    const stays = el('div');
+    for (const hotel of hotels) {
+      const stay = el('div', null, 'night-hotel');
+      const heading = el('p');
+      heading.append(el('strong', hotel.nombre ?? 'Hotel'), ' ', el('span', 'Esta noche', 'night-badge'));
+      stay.append(heading);
+      const line = addressLine(hotel.direccion);
+      if (line) stay.append(line);
+      stays.append(stay);
     }
-    if (hotel) facts(plan, [['Hotel', hotel.nombre], ['Dirección del hotel', addressLine(hotel.direccion)], ['Noches', hotel.noches?.toString() ?? null]]);
-    daySection(card, day?.plan.length ? 'Plan' : 'Hotel', 'plan', plan);
+    daySection(card, 'Alojamiento', 'hotel', stays);
   }
   const entries = [...(day?.horarios ?? []), ...reservas];
   if (entries.length) {
@@ -217,6 +271,8 @@ function dayPicker(view, data) {
   const picker = view.querySelector('.day-picker');
   picker.dataset.layout = dayPickerLayout(data.dias);
   const strip = picker.dataset.layout === 'strip';
+  const cities = showDayCities(data.dias);
+  const hotels = tripHotels(data);
   const card = view.querySelector('.today-card');
   const notice = view.querySelector('.day-notice');
   const title = view.querySelector('#today-title');
@@ -259,8 +315,10 @@ function dayPicker(view, data) {
     button.type = 'button';
     button.setAttribute('aria-controls', 'day-card');
     const label = `${weekdayFormat.format(dateOf(day.fecha))} ${dateLabel(day.fecha)}`;
-    if (strip) button.setAttribute('aria-label', [label, day.tipo].filter(Boolean).join(' · '));
+    const city = cities ? day.ciudad : null;
+    if (strip) button.setAttribute('aria-label', [label, day.tipo, city].filter(Boolean).join(' · '));
     button.append(timeEl(day.fecha, strip ? dateLabel(day.fecha) : label), el('span', day.tipo));
+    if (city) button.append(el('span', city, 'day-city'));
     button.addEventListener('click', () => navigate(day.fecha));
     picker.append(button);
     buttons.set(day.fecha, button);
@@ -311,7 +369,7 @@ function dayPicker(view, data) {
     }
     weather.hidden = !dia;
     updateText(weather, dia ? weatherText ?? 'Previsión no disponible' : '');
-    daySections(content, dia, isToday ? data.hotel : null, reservas, data.tz, fecha);
+    daySections(content, dia, hotels.filter(hotel => hotelCoversNight(hotel, fecha)), reservas, data.tz, fecha);
     if (!content.childElementCount) content.append(el('p', 'No hay detalles para este día.'));
     const coords = dia?.coords ?? data.coords;
     if (dia && coords && fecha >= hoy) {
@@ -328,6 +386,8 @@ function dayPicker(view, data) {
   };
   refreshDay();
 }
+
+const tripHotels = data => data.hoteles ?? (data.hotel ? [data.hotel] : []);
 
 function render(data, session) {
   const view = $('#trip-view').content.cloneNode(true);
@@ -353,10 +413,14 @@ function render(data, session) {
     card.append(el('p', 'Horas locales de cada aeropuerto.'), ul);
     ul.append(...undatedFlights.map(flight => el('li', flightLine(flight))));
   }
-  if (data.hotel) {
-    const { nombre, direccion, noches, fecha_entrada, fecha_salida, hora_entrada, hora_salida } = data.hotel;
-    facts(infoCard(cards, 'Hotel', 'hotel'), [['Nombre', nombre], ['Dirección', addressLine(direccion)], ['Noches', noches?.toString() ?? null],
-      ['Entrada', dateAndTime(fecha_entrada, hora_entrada)], ['Salida', dateAndTime(fecha_salida, hora_salida)]]);
+  const hotels = tripHotels(data);
+  if (hotels.length) {
+    const card = infoCard(cards, hotels.length === 1 ? 'Hotel' : 'Hoteles', 'hotel');
+    for (const { nombre, direccion, noches, fecha, fecha_entrada, fecha_salida, hora_entrada, hora_salida } of hotels) {
+      facts(card, [['Nombre', nombre], ['Dirección', addressLine(direccion)], ['Noches', noches?.toString() ?? null],
+        ['Fecha', fecha_entrada || fecha_salida ? null : dateAndTime(fecha, null)],
+        ['Entrada', dateAndTime(fecha_entrada, hora_entrada)], ['Salida', dateAndTime(fecha_salida, hora_salida)]]);
+    }
   }
   if (data.parking) {
     const { ubicacion, direccion, entrega, recogida, fecha_entrega, fecha_recogida } = data.parking;

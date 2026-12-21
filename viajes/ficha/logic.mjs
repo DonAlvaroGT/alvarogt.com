@@ -80,9 +80,14 @@ function text(value, limit = 100, inDayProse = false) {
 }
 const prose = (value, limit = PROSE_LIMIT) => text(value, limit, true);
 
-function address(value) {
+export function address(value) {
   const clean = text(value, 160);
   return clean && /\p{L}/u.test(clean) && !/[%?]/u.test(clean) ? clean : null;
+}
+
+function city(value) {
+  const clean = text(value, 40);
+  return clean && /^\p{L}[\p{L}\p{M} .·'’\-–]*$/u.test(clean) ? clean.replace(/ +/gu, ' ') : null;
 }
 
 export function mapsHref(value) {
@@ -143,14 +148,23 @@ function hotelDetails(value, inicio, fin) {
   if (!object(value)) return null;
   const nombre = text(value.nombre), direccion = address(value.direccion);
   const noches = integer(value.noches, 1, 366);
+  const fecha = tripDate(value.fecha, inicio, fin);
   const entrada = tripDate(value.fecha_entrada, inicio, fin), salida = tripDate(value.fecha_salida, inicio, fin);
   const horaEntrada = time(value.hora_entrada), horaSalida = time(value.hora_salida);
   if (entrada && salida && entrada > salida) return null;
-  return nombre || direccion || noches || entrada || salida || horaEntrada || horaSalida ? {
+  return nombre || direccion || noches || fecha || entrada || salida || horaEntrada || horaSalida ? {
     nombre, direccion, noches,
+    ...(fecha ? { fecha } : {}),
     ...(entrada ? { fecha_entrada: entrada } : {}), ...(salida ? { fecha_salida: salida } : {}),
     ...(horaEntrada ? { hora_entrada: horaEntrada } : {}), ...(horaSalida ? { hora_salida: horaSalida } : {})
   } : null;
+}
+
+export function hotelCoversNight(hotel, fecha) {
+  if (!hotel || !validDate(fecha)) return false;
+  const { fecha_entrada: entrada, fecha_salida: salida } = hotel;
+  if (salida != null) return !!validDate(entrada) && !!validDate(salida) && entrada <= fecha && fecha < salida;
+  return fecha === (entrada ?? hotel.fecha);
 }
 
 function parkingDetails(value, inicio, fin) {
@@ -182,12 +196,17 @@ function coordinates(value) {
   return { lat, lon, nombre };
 }
 
-// Reutiliza lat/lon de viajes.json por fecha (dias[] o estancias[]), si existen.
-function sourceDayCoords(source, fecha) {
+// Ciudad y coordenadas usan las mismas coincidencias por fecha, pero una
+// etiqueta no necesita coordenadas (ni se hereda de la ubicación general).
+function sourceDayPlaces(source, fecha) {
   const day = sourceDays(source).find(entry => entry?.fecha === fecha);
   const estancia = list(source.estancias, 366).find(entry => entry?.desde <= fecha && fecha <= entry?.hasta);
+  return [day, estancia];
+}
+function sourceDayCoords([day, estancia]) {
   return coordinates(day) ?? coordinates(estancia);
 }
+const sourceDayCity = places => places.map(place => city(place?.nombre) ?? city(place?.donde) ?? city(place?.label)).find(Boolean);
 const sourceDays = source => list(source.dias, 366);
 
 // Vuelo unificado: acepta la forma simple {codigo, salida:{aeropuerto,hora}, llegada:{...}}
@@ -326,28 +345,30 @@ function utilDetails(value) {
 function projectTrip({ source, inicio, fin, ficha, legacy }) {
   const tz = timeZone(legacy && ficha.tz === undefined ? 'Europe/Lisbon' : ficha.tz);
   const tripCoords = coordinates(ficha) ?? coordinates(source.lugar_principal) ?? coordinates(source);
+  function locate(day, explicitCity, ownCoords) {
+    const places = sourceDayPlaces(source, day.fecha);
+    const coords = ownCoords ?? sourceDayCoords(places) ?? tripCoords;
+    const ciudad = city(explicitCity) ?? sourceDayCity(places);
+    return { ...day, ...(coords ? { coords } : {}), ...(ciudad ? { ciudad } : {}) };
+  }
   const seen = new Set();
   const dias = list(ficha.dias, 31).flatMap(entry => {
     const normalized = day(entry, inicio, fin, tz, legacy);
     if (!normalized || seen.has(normalized.fecha)) return [];
     seen.add(normalized.fecha);
-    const coords = coordinates(entry) ?? sourceDayCoords(source, normalized.fecha) ?? tripCoords;
-    if (coords) normalized.coords = coords;
-    return [normalized];
+    return [locate(normalized, entry.ciudad, coordinates(entry))];
   });
   const vuelos = tripFlights(ficha, source, inicio, fin);
   for (const { fecha } of vuelos) {
     if (!fecha || seen.has(fecha)) continue;
     seen.add(fecha);
-    const coords = sourceDayCoords(source, fecha) ?? tripCoords;
-    dias.push({ fecha, tipo: 'Día', plan: [], horarios: [], tiempo: null, ...(coords ? { coords } : {}) });
+    dias.push(locate({ fecha, tipo: 'Día', plan: [], horarios: [], tiempo: null }));
   }
   dias.sort((a, b) => a.fecha.localeCompare(b.fecha));
   const reservas = list(ficha.reservas, 24);
-  const single = (tipo, project) => {
-    const matches = reservas.filter(item => item?.tipo === tipo);
-    return (matches.length === 1 ? project(matches[0], inicio, fin) : null) ?? (legacy ? project(ficha[tipo], inicio, fin) : null);
-  };
+  const hotels = reservas.filter(item => item?.tipo === 'hotel').map(item => hotelDetails(item, inicio, fin)).filter(Boolean);
+  const hotel = hotels.length === 1 ? hotels[0] : !hotels.length && legacy ? hotelDetails(ficha.hotel, inicio, fin) : null;
+  const parking = reservas.filter(item => item?.tipo === 'parking');
   const enabled = {};
   for (const [key, project] of extras) {
     if ((object(ficha.extras) && Object.hasOwn(ficha.extras, key) && ficha.extras[key] === true) || (legacy && ficha.extras === undefined && key === 'utiles')) {
@@ -362,7 +383,9 @@ function projectTrip({ source, inicio, fin, ficha, legacy }) {
     tema: themes.has(ficha.tema) ? ficha.tema : (legacy ? 'lisboa' : null), extras: enabled,
     ...(tripCoords ? { coords: tripCoords } : {}),
     dias, vuelos, reservas: reservas.map(item => visit(item, inicio, fin)).filter(Boolean),
-    hotel: single('hotel', hotelDetails), parking: single('parking', parkingDetails)
+    hotel, ...(hotels.length > 1 ? { hoteles: hotels } : {}),
+    parking: (parking.length === 1 ? parkingDetails(parking[0], inicio, fin) : null) ??
+      (legacy ? parkingDetails(ficha.parking, inicio, fin) : null)
   };
 }
 
@@ -381,6 +404,11 @@ export function selectDay(trip, search, now = new Date()) {
 }
 
 export const dayPickerLayout = days => days.length > 4 ? 'strip' : 'grid';
+
+export function showDayCities(days) {
+  return dayPickerLayout(days) === 'strip' &&
+    new Set(days.flatMap(day => day.ciudad ? [day.ciudad.toLocaleLowerCase('es')] : [])).size > 1;
+}
 
 export function adjacentDays(days, fecha) {
   const index = days.findIndex(day => day.fecha === fecha);
