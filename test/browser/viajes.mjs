@@ -105,6 +105,10 @@ async function mobile(t, { role = 'family', parent = false, parentTrip = 'solo-c
   sharedDoc = shared, forecast, timezoneId = 'UTC', counter = null, counterReadError = null } = {}) {
   const context = await browser.newContext({ ...devices['Pixel 7'], serviceWorkers: 'block', timezoneId });
   t.after(() => context.close());
+  // The runner blocks IP traffic. Mock the connection signal independently of the mocked SDK.
+  await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'onLine', { get: () => window.mockOnline !== false });
+  });
   const calls = [], unexpected = [], errors = [];
   const js = (route, body) => route.fulfill({ contentType: 'text/javascript', headers: cors, body });
   const json = (route, status, value) => route.fulfill({ status, headers: cors, json: value });
@@ -499,6 +503,11 @@ test('natas móvil: denegación, regla pendiente, errores de red y reintento sin
   await page.evaluate(() => { window.mockReadError = ''; });
   await retry.tap();
   await matchText(card, '.natas-total', 'Total: 0');
+  await page.evaluate(() => { window.mockOnline = false; window.dispatchEvent(new Event('offline')); });
+  await matchText(card, '.natas-status', 'Sin conexión');
+  assert.ok(await plus.isDisabled());
+  await page.evaluate(() => { window.mockOnline = true; window.dispatchEvent(new Event('online')); });
+  assert.equal(await plus.isEnabled(), true);
   await page.evaluate(() => window.mockCounterSnapshot(null, { fromCache: true }));
   await matchText(card, '.natas-status', 'Sin conexión');
   assert.ok(await plus.isDisabled());
