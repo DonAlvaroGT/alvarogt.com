@@ -113,7 +113,8 @@ test('vuelos exigen código, IATA y horas en ambos extremos; descartan extras', 
     { ...flight, compra: 'solo-no-proyectar' }, { ...flight, codigo: 'ABC123' },
     { ...flight, llegada: { aeropuerto: 'bbb', hora: '07:55' } }, { ...flight, llegada: { aeropuerto: 'BBB' } }
   ] }));
-  assert.deepEqual(trip.vuelos, [flight]);
+  assert.deepEqual(trip.vuelos, [{ codigo: 'ZZ17', origen: 'AAA', destino: 'BBB', salida_local: '06:12', llegada_local: '07:55',
+    fecha: null, salida: null, llegada: null, tz_origen: null, tz_destino: null, antelacion_min: null }]);
 });
 
 test('tarjetas opcionales sin datos válidos quedan ausentes', () => {
@@ -274,7 +275,9 @@ test('el ejemplo ficticio del contrato de Sincro conserva todos sus campos en el
   // Solo las traducciones y valores por defecto esperados; los textos se comparan literalmente.
   assert.deepEqual(selectLisboa(example), {
     inicio, fin, tz, legacy: true, titulo: 'Lisboa', destino: null, subtitulo: null, grupo, personas,
-    chips: [], tema: 'lisboa', vuelos,
+    chips: [], tema: 'lisboa', vuelos: vuelos.map(({ codigo, salida, llegada }) => ({ codigo, origen: salida.aeropuerto,
+      destino: llegada.aeropuerto, salida_local: salida.hora, llegada_local: llegada.hora, fecha: null, salida: null,
+      llegada: null, tz_origen: null, tz_destino: null, antelacion_min: null })),
     dias: dias.map(({ tipo, horarios, ...day }) => ({
       ...day, tipo: tipos.get(tipo),
       horarios: horarios.map(({ zona, ...row }) => ({ ...row, zona: zona === 'madrid' ? 'hora de Madrid' : null }))

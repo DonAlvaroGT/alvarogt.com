@@ -23,7 +23,7 @@ const offsetAt = (format, instant) => asUTC(wall(format, instant)) - instant;
 
 // Match a civil time against the offsets on both sides of the day. Pick the
 // earlier instant in an autumn fold; a spring gap has no instant to sort by.
-function wallClock(zone, date) {
+function wallClock(zone, date, unambiguous = false) {
   const format = formatter(zone);
   const noon = asUTC(`${date}T12:00`);
   const offsets = new Set([-36, 0, 36].map(hours => offsetAt(format, noon + hours * HOUR)));
@@ -31,8 +31,14 @@ function wallClock(zone, date) {
     const text = `${date}T${hora}`;
     const utc = asUTC(text);
     const matches = [...offsets].map(offset => utc - offset).filter(instant => wall(format, instant) === text);
-    return matches.length ? Math.min(...matches) : Infinity;
+    return matches.length && (!unambiguous || matches.length === 1) ? Math.min(...matches) : Infinity;
   };
+}
+
+export function civilInstant(zone, date, time) {
+  if (!zone || !date || !time) return null;
+  const instant = wallClock(zone, date, true)(time);
+  return Number.isFinite(instant) ? new Date(instant).toISOString() : null;
 }
 
 export function sortSchedule(fecha, entries, tz = MADRID) {
@@ -47,4 +53,21 @@ export function sortSchedule(fecha, entries, tz = MADRID) {
 export function madridDifference(fecha, tz) {
   const noon = asUTC(`${fecha}T12:00`);
   return (offsetAt(formatter(MADRID), noon) - offsetAt(formatter(tz), noon)) / 60000;
+}
+
+export function zoneOffset(zone, instant = new Date()) {
+  const format = new Intl.DateTimeFormat('en-GB', {
+    timeZone: zone, hour: '2-digit', timeZoneName: 'shortOffset'
+  });
+  return format.formatToParts(instant).find(part => part.type === 'timeZoneName').value;
+}
+
+// Mismo huso (misma hora civil) entre dos zonas, sin comparar el nombre IANA.
+export function sameOffset(a, b, instant = new Date()) {
+  return zoneOffset(a, instant) === zoneOffset(b, instant);
+}
+
+export function clockText(zone, instant = new Date()) {
+  return new Intl.DateTimeFormat('es-ES', { timeZone: zone,
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(instant);
 }

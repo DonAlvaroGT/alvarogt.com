@@ -1,8 +1,11 @@
-import { mapsHref, resolveTrip, routeTrip, selectDay } from './logic.mjs?v=20261221e';
-import { madridDifference, sortSchedule } from './clock.mjs?v=20261221';
+import { mapsHref, resolveTrip, routeTrip, selectDay } from './logic.mjs?v=20261221f';
+import { clockText, madridDifference, sameOffset, sortSchedule } from './clock.mjs?v=20261221f';
 import { claimedCasaToken, parentCasa, readTravelDoc } from '../access.mjs?v=20261221';
 import { createViajesGoogle } from '../google-access.mjs?v=20261220e';
-import { applyHeroTheme, mountShell } from './shell.mjs?v=20261221e';
+import { applyHeroTheme, mountShell } from './shell.mjs?v=20261221f';
+import { compartir, detallesDia, textoDia } from './compartir.mjs?v=20261221f';
+import { airportMilestone, FLIGHTAWARE, flightCountdown, flightLine, FR24, needsConfirm } from './flight.mjs?v=20261221f';
+import { fetchForecast, weatherResult } from './weather.mjs?v=20261221f';
 
 mountShell();
 const $ = selector => document.querySelector(selector);
@@ -91,7 +94,7 @@ function placeItem({ nombre, descripcion, direccion }) {
   if (address) item.append(address);
   return item;
 }
-function daySections(card, day, hotel, reservas, tz) {
+function daySections(card, day, hotel, reservas, tz, weather, fecha) {
   if (day?.plan.length || hotel) {
     const plan = el('div');
     if (day?.plan.length) {
@@ -105,10 +108,11 @@ function daySections(card, day, hotel, reservas, tz) {
   const entries = [...(day?.horarios ?? []), ...reservas];
   if (entries.length) {
     const ul = el('ul', null, 'schedule');
-    ul.append(...sortSchedule(day.fecha, entries, tz).map(entry => scheduleItem({ ...entry, fecha: null })));
+    ul.append(...sortSchedule(fecha, entries, tz).map(entry => scheduleItem({ ...entry, fecha: null })));
     daySection(card, 'Horarios', 'horarios', ul);
   }
-  for (const [field, title] of [['tiempo', 'Tiempo'], ['lugar', 'Qué hay en el lugar'], ['manana', 'Mañana']]) {
+  if (day) daySection(card, 'Tiempo', 'tiempo', weather);
+  for (const [field, title] of [['lugar', 'Qué hay en el lugar'], ['manana', 'Mañana']]) {
     const value = day?.[field];
     if (!value) continue;
     const content = el(Array.isArray(value) ? 'ul' : 'p');
@@ -116,6 +120,39 @@ function daySections(card, day, hotel, reservas, tz) {
     else content.textContent = value;
     daySection(card, title, field, content);
   }
+}
+function flightItem(flight, timers) {
+  const item = el('li', null, 'flight-item');
+  item.append(el('p', flightLine(flight, { confirmation: false })));
+  if (needsConfirm(flight)) item.append(el('p', 'Confirmar en la app', 'confirm-flight'));
+  const at = airportMilestone(flight);
+  if (at) item.append(el('p', `Estar en el aeropuerto: ${at}`));
+  if (flight.salida) {
+    const countdown = el('p', null, 'flight-countdown');
+    timers.push(now => updateText(countdown, flightCountdown(flight.salida, flight.llegada, now)));
+    item.append(countdown);
+  }
+  const links = el('p', null, 'flight-links');
+  for (const [name, url] of [['Flightradar24', FR24], ['FlightAware', FLIGHTAWARE]]) {
+    const link = el('a', name);
+    link.href = url(flight.codigo);
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    links.append(link);
+  }
+  item.append(links);
+  return item;
+}
+function updateText(node, value) {
+  if (node.textContent !== value) node.textContent = value;
+}
+function liveClocks(view, data) {
+  const local = view.querySelector('.clock-local'), destination = view.querySelector('.clock-destination');
+  return now => {
+    const zone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+    updateText(local, `Aquí ${clockText(zone, now)}`);
+    updateText(destination, sameOffset(zone, data.tz, now) ? '· Misma hora en destino' : `· Destino ${clockText(data.tz, now)}`);
+  };
 }
 function infoCard(cards, title, name) {
   const card = el('section', null, 'card');
@@ -135,13 +172,20 @@ function facts(card, pairs) {
   }
   card.append(dl);
 }
-let refreshDay;
+let refreshDay, stopWeather;
 window.addEventListener('popstate', () => {
   if (selectedId !== currentId()) void syncSession();
   else refreshDay?.();
 });
 document.addEventListener('visibilitychange', () => refreshDay?.());
-setInterval(() => refreshDay?.(), 30000);
+let lastMinute;
+setInterval(() => {
+  const now = new Date();
+  const minute = Math.floor(+now / 60000);
+  if (minute === lastMinute) return;
+  lastMinute = minute;
+  refreshDay?.(now);
+}, 1000);
 
 function dayPicker(view, data) {
   const picker = view.querySelector('.day-picker');
@@ -151,8 +195,21 @@ function dayPicker(view, data) {
   const date = view.querySelector('.today-date');
   const content = view.querySelector('.day-content');
   const auto = view.querySelector('.day-auto');
+  const share = view.querySelector('.day-share');
+  const feedback = view.querySelector('.share-status');
   const buttons = new Map();
-  let painted;
+  const clocks = liveClocks(view, data);
+  let painted, current, weatherText, weatherRequest, timers = [];
+  stopWeather = () => weatherRequest?.abort();
+  share.addEventListener('click', async () => {
+    if (!current || selectedId !== currentId() || selectedSession !== currentSession()) return;
+    const stamp = painted;
+    feedback.textContent = '';
+    const result = await compartir(textoDia(data, current, weatherText));
+    if (stamp !== painted) return;
+    if (result === 'clipboard') feedback.textContent = 'Resumen copiado.';
+    if (result === 'noop') feedback.textContent = 'No se ha podido compartir ni copiar.';
+  });
   function navigate(fecha) {
     if (selectedId !== currentId()) { void syncSession(); return; }
     const url = new URL(location.href);
@@ -173,12 +230,19 @@ function dayPicker(view, data) {
   }
   view.querySelector('.days').hidden = !buttons.size;
   auto.addEventListener('click', () => navigate(null));
-  refreshDay = () => {
-    const { dia, hoy, dentro, manual } = selectDay(data, location.search);
+  refreshDay = (now = new Date()) => {
+    clocks(now);
+    const { dia, hoy, dentro, manual } = selectDay(data, location.search, now);
     const fecha = dia?.fecha ?? hoy;
     const key = `${fecha}/${hoy}/${manual}`;
-    if (key === painted) return;
+    if (key === painted) { timers.forEach(tick => tick(now)); return; }
+    weatherRequest?.abort();
     painted = key;
+    current = dia;
+    weatherText = dia?.tiempo ?? null;
+    feedback.textContent = '';
+    share.hidden = !dia;
+    timers = [];
     const isToday = dentro && fecha === hoy;
     for (const [key, button] of buttons) button.setAttribute('aria-pressed', String(key === dia?.fecha));
     auto.setAttribute('aria-pressed', String(!manual));
@@ -188,8 +252,28 @@ function dayPicker(view, data) {
     date.replaceChildren(timeEl(fecha, dateLabel(fecha)));
     if (dia) date.append(` · ${dia.tipo}`);
     content.replaceChildren();
-    daySections(content, dia, isToday ? data.hotel : null, dia ? data.reservas.filter(item => item.fecha === fecha) : [], data.tz);
+    const { vuelos, reservas } = detallesDia(data, fecha);
+    if (vuelos.length) {
+      const ul = el('ul');
+      ul.append(...vuelos.map(flight => flightItem(flight, timers)));
+      daySection(content, 'Vuelos', 'vuelos', ul);
+      timers.forEach(tick => tick(now));
+    }
+    const weather = el('p', weatherText ?? 'Previsión no disponible', 'day-weather');
+    daySections(content, dia, isToday ? data.hotel : null, reservas, data.tz, weather, fecha);
     if (!content.childElementCount) content.append(el('p', 'No hay detalles para este día.'));
+    const coords = dia?.coords ?? data.coords;
+    if (dia && coords && fecha >= hoy) {
+      weatherRequest = new AbortController();
+      const { signal } = weatherRequest;
+      void fetchForecast(coords, data.tz, { signal }).then(payload => {
+        if (signal.aborted) return;
+        const result = weatherResult({ coords, payload, saved: dia.tiempo, fecha, hoy });
+        weatherText = result.text;
+        updateText(weather, result.text == null ? 'Previsión no disponible' :
+          result.live && coords.nombre ? `${coords.nombre} · ${result.text}` : result.text);
+      });
+    }
   };
   refreshDay();
 }
@@ -212,14 +296,11 @@ function render(data) {
   dayPicker(view, data);
 
   const cards = view.querySelector('.cards');
-  if (data.vuelos.length) {
+  const undatedFlights = data.vuelos.filter(flight => !flight.fecha);
+  if (undatedFlights.length) {
     const card = infoCard(cards, 'Vuelos', 'vuelos'), ul = el('ul');
     card.append(el('p', 'Horas locales de cada aeropuerto.'), ul);
-    for (const { codigo, salida, llegada } of data.vuelos) {
-      const li = el('li');
-      li.append(el('strong', codigo), ` · ${salida.aeropuerto} `, timeEl(salida.hora), ` → ${llegada.aeropuerto} `, timeEl(llegada.hora));
-      ul.append(li);
-    }
+    ul.append(...undatedFlights.map(flight => el('li', flightLine(flight))));
   }
   if (data.hotel) {
     const { nombre, direccion, noches, fecha_entrada, fecha_salida, hora_entrada, hora_salida } = data.hotel;
@@ -265,6 +346,8 @@ function render(data) {
 
 function showGate(message) {
   refreshDay = null;
+  stopWeather?.();
+  stopWeather = null;
   app.hidden = true;
   app.replaceChildren();
   gate.hidden = false;
