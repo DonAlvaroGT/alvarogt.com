@@ -379,3 +379,10 @@ export function selectDay(trip, search, now = new Date()) {
   const { dentro, activo } = itinerary(trip, hoy);
   return { hoy, dentro, manual: !!manual, dia: manual ?? activo ?? trip.dias[0] ?? null };
 }
+
+export const dayPickerLayout = days => days.length > 4 ? 'strip' : 'grid';
+
+export function adjacentDays(days, fecha) {
+  const index = days.findIndex(day => day.fecha === fecha);
+  return index < 0 ? [null, null] : [days[index - 1]?.fecha ?? null, days[index + 1]?.fecha ?? null];
+}

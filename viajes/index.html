@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex,nofollow">
   <title>Viajes · Álvaro GT</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32" type="image/x-icon">
-  <!-- viajes-build: 20261221g -->
+  <!-- viajes-build: 20261221i -->
   <style>
     :root {
       color-scheme: light;
@@ -64,6 +64,11 @@
     .trip-hit-who { display: block; color: var(--ink-soft); font-size: .88rem; font-weight: 400; line-height: 1.35; }
     .day-trip { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
     .day-trip:first-of-type { border-top: 0; padding-top: 0; }
+    .guide-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+    .guide-heading .trip-hit-title { margin: 0; }
+    .guide-cta { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; padding: 0 14px; border: 2px solid #e8ba59; border-radius: 999px; background: var(--navy); color: #ffe4a6; font-size: .88rem; font-weight: 750; text-decoration: none; }
+    .guide-cta:hover { text-decoration: underline; }
+    .guide-cta:focus-visible { outline: 3px solid var(--navy); outline-offset: 3px; }
     .copy, .meta { color: var(--ink-soft); line-height: 1.55; margin: 0 0 8px; font-size: .9rem; }
     .copy strong { color: var(--navy); font-weight: 600; }
     .items { margin: 14px 0 0; padding: 0; list-style: none; }
@@ -86,6 +91,9 @@
     .past-toggle[aria-expanded="true"] { margin-bottom: 12px; }
     .trip { background: var(--paper); border: 1px solid var(--line); box-shadow: var(--shadow); padding: 20px 22px; margin: 0 0 12px; display: grid; grid-template-columns: 1.5fr .8fr; gap: 12px; }
     .trips article.trip { content-visibility: auto; contain-intrinsic-block-size: auto 160px; }
+    .trip--guide { position: relative; border-inline-start: 4px solid var(--gold); }
+    .trip--guide .guide-cta::after { content: ''; position: absolute; inset: 0; z-index: 1; cursor: pointer; }
+    .trip--guide :is(a:not(.guide-cta), button, input, select, textarea, label, summary, iframe, [tabindex], [contenteditable]) { position: relative; z-index: 2; }
     .trip h3 { color: var(--navy); font: 400 1.7rem/1.1 Georgia, serif; margin: 6px 0 8px; }
     .solo-casa { color: var(--gold); font-size: .68rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; margin-left: 8px; font-family: ui-sans-serif, system-ui, sans-serif; vertical-align: middle; }
     .count { color: var(--gold); font-variant-numeric: tabular-nums; font-weight: 700; }
@@ -262,7 +270,7 @@ import {
   tripChrono as tripChronoFn,
   tripsCovering as tripsCoveringFn,
 } from './logic.mjs?v=20261221';
-import { guideLinks } from './ficha/logic.mjs?v=20261221g';
+import { guideLinks } from './ficha/logic.mjs?v=20261221i';
 import { CASA_TRAVEL_DOC, claimedCasaToken, parentCasa, readTravelDoc, viajeCasaToken } from './access.mjs?v=20261221';
 import { createViajesGoogle } from './google-access.mjs?v=20261220e';
 const embedded = (() => { try { return window.parent !== window && window.parent.location.origin === location.origin; } catch { return false; } })();
@@ -347,14 +355,20 @@ function tripHitText(viaje, day) {
   const core = [viaje.quien, viaje.titulo].filter(Boolean).join(' · ');
   return place.label ? `✈️ ${core} (${place.label})` : `✈️ ${core}`;
 }
-function tripHitHtml(viaje, day) {
+function guideCta(href) {
+  return href ? `<a class="guide-cta" href="${esc(href)}">Abrir guía →</a>` : '';
+}
+function tripHitHtml(viaje, day, guide = '') {
   const place = placeOn(viaje, day) || viaje.lugar_principal || {};
   const title = viaje.titulo ? esc(viaje.titulo) : '';
   const whoBits = [];
   if (viaje.quien) whoBits.push(esc(viaje.quien));
   if (place.label) whoBits.push(esc(place.label));
   const who = whoBits.length ? `<span class="trip-hit-who">${whoBits.join(' · ')}</span>` : '';
-  return `<p class="trip-hit">${title ? `<span class="trip-hit-title">${title}</span>` : ''}${who}</p>`;
+  const heading = title ? `<span class="trip-hit-title">${title}</span>` : '';
+  return guide
+    ? `<div class="trip-hit"><div class="guide-heading">${heading}${guide}</div>${who}</div>`
+    : `<p class="trip-hit">${heading}${who}</p>`;
 }
 function dayWxId(dayKey, trip, trips) {
   return trips.length === 1 ? dayKey : `${dayKey}:${trip.id || trip.titulo || ''}`;
@@ -608,18 +622,21 @@ function dayCard(label, dayKey, viajes) {
   if (trips.length === 1) {
     const trip = trips[0];
     const place = placeOn(trip, dayKey);
+    const guide = label === 'Hoy' ? guideCta(guides.get(trip)) : '';
     if (!place) {
+      if (guide) return `<article class="${cls}"><div class="date">${esc(label)} · ${esc(pretty(dayKey, casa))}</div><div class="guide-heading"><h3>${esc(trip.titulo)}</h3>${guide}</div></article>`;
       return `<article class="${cls}"><div class="date">${esc(label)} · ${esc(pretty(dayKey, casa))}</div><h3>${esc(label)}</h3><p class="copy">Sin viaje este día.</p></article>`;
     }
+    const title = `<h3>${esc(place.titulo)}</h3>`;
     return `<article class="${cls}">
     <div class="date">${esc(label)} · ${esc(pretty(dayKey, place.timezone || casa))}</div>
-    <h3>${esc(place.titulo)}</h3>
+    ${guide ? `<div class="guide-heading">${title}${guide}</div>` : title}
     ${dayPlaceBody(place, dayWxId(dayKey, trip, trips), true)}
   </article>`;
   }
   const blocks = trips.map(trip => {
     const place = placeOn(trip, dayKey);
-    const hit = tripHitHtml(trip, dayKey);
+    const hit = tripHitHtml(trip, dayKey, label === 'Hoy' ? guideCta(guides.get(trip)) : '');
     if (!place) return `<div class="day-trip">${hit}</div>`;
     return `<div class="day-trip">${hit}${dayPlaceBody(place, dayWxId(dayKey, trip, trips), false)}</div>`;
   }).join('');
@@ -669,13 +686,14 @@ async function renderTrips() {
     const adminBtns = (casaAdmin && esPrivado(v))
       ? `<div class="trip-admin"><button type="button" class="demo" data-edit-viaje="${esc(v.id)}">Editar</button></div>`
       : '';
-    return `<article class="trip">
+    return `<article class="trip${guideHref ? ' trip--guide' : ''}">
       <div>
         <div class="eyebrow">${esc(dates)}</div>
         <h3>${esc(v.titulo)}${casaMark}</h3>
         <p class="meta">${esc(v.quien)}</p>
         <p class="meta">${esc(cities)}</p>
-        ${guideHref ? `<p class="meta"><a href="${esc(guideHref)}">Abrir guía →</a></p>` : detailHref ? `<p class="meta"><a href="${esc(detailHref)}">Abrir detalle →</a></p>` : ''}
+        ${guideHref ? `<p class="meta">${guideCta(guideHref)}</p>` : ''}
+        ${detailHref ? `<p class="meta"><a href="${esc(detailHref)}">Abrir detalle →</a></p>` : ''}
         ${adminBtns}
       </div>
       <div>

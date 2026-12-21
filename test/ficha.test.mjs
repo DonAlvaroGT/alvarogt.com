@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { claimedCasaToken, parentCasa, readTravelDoc, viajeCasaToken } from '../viajes/access.mjs';
 import { civilInstant, clockText, madridDifference, sameOffset, sortSchedule, timeZone } from '../viajes/ficha/clock.mjs';
-import { guideLinks, mapsHref, resolveTrip, routeTrip, selectDay, selectTrip } from '../viajes/ficha/logic.mjs';
+import { adjacentDays, dayPickerLayout, guideLinks, mapsHref, resolveTrip, routeTrip, selectDay, selectTrip } from '../viajes/ficha/logic.mjs';
 import { applyHeroTheme } from '../viajes/ficha/shell.mjs';
 import { airportMilestone, FLIGHTAWARE, flightCountdown, flightLine, FR24, needsConfirm } from '../viajes/ficha/flight.mjs';
 import { fetchForecast, forecastText, weatherResult } from '../viajes/ficha/weather.mjs';
@@ -18,6 +18,18 @@ import { natasMessage, natasStore } from '../viajes/ficha/natas.mjs';
 const inicio = '2032-04-04', fin = '2032-04-06';
 const trip = (id, fields = {}) => ({ id, inicio, fin, ficha: { activa: true }, ...fields });
 const doc = (...viajes) => ({ schema_version: 1, viajes });
+
+test('selector: umbral de cuatro días y vecinos sobre días disponibles, no sobre fechas consecutivas', () => {
+  const dates = ['2032-04-04', '2032-04-06', '2032-04-08', '2032-04-11', '2032-04-12'];
+  const days = dates.map(fecha => ({ fecha }));
+  for (const size of [0, 1, 2, 3, 4, 5]) assert.equal(dayPickerLayout(days.slice(0, size)), size === 5 ? 'strip' : 'grid');
+  for (const [index, fecha] of dates.entries()) {
+    assert.deepEqual(adjacentDays(days, fecha), [dates[index - 1] ?? null, dates[index + 1] ?? null]);
+  }
+  for (const fecha of [undefined, '2032-04-05']) assert.deepEqual(adjacentDays(days, fecha), [null, null]);
+  assert.deepEqual(adjacentDays([days[0]], dates[0]), [null, null]);
+  assert.deepEqual(adjacentDays([], dates[0]), [null, null]);
+});
 
 test('relojes: destinos con horas distintas, iguales con otra zona, y medianoche', () => {
   const now = new Date('2032-04-03T18:30Z');
