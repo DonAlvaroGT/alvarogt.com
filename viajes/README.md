@@ -1,8 +1,8 @@
 # Viajes · alvarogt.com/viajes
 
-Frink actualiza `viajes.json` (lo leen las cuentas de Viajes) y `viajes_casa.json` (solo Lucita y Álvaro). Un viaje con `"privado": true` o `"visible": "casa"` va a `viajes_casa`; el resto al público. Al añadir, ese flag basta (`python3 viajes/split_viajes.py`); no hardcodear ids. Sube con `go/casa_put_json.py --name viajes/viajes.json` y `--name viajes/viajes_casa.json`. El HTML de casa fusiona los dos; el de parientes solo el público. Paleta de un quien solo privado: no va al JSON público. El JSON no va a git: vive en Firestore `casa_json/viajes` y `casa_json/viajes_casa`.
+Los JSON reales no van a Git ni a Pages. Las cuentas autorizadas de Viajes leen `casa_json/viajes`; solo Lucita y Álvaro leen también `casa_json/viajes_casa`. `split_viajes.py` separa los viajes con `privado: true` o `visible: "casa"` / `"privado"` y rechaza IDs duplicados antes de escribir. No incorpora una paleta exclusiva de Casa a Familia.
 
-Login en la propia página (mismas dos cuentas que GO). La puerta dice «Casa · Viajes». Esta página no abre el tablón.
+Entrada con Google en la propia página o sesión autorizada de Casa en un iframe del mismo origen. La puerta dice «Casa · Viajes». Esta página no abre el tablón.
 
 Sin movilidad, sin localizadores, sin precios, sin «sin nombre en el PDF». Si falta el hotel, se omite. Horas locales.
 
@@ -16,11 +16,73 @@ Resumen: ciudades cortas (`ciudades`). Disney enlaza a `/disney/` en alvarogt.co
 
 Ir a día debajo del login: mueve Hoy y Mañana. Botón Hoy vuelve al día real. `?fecha=YYYY-MM-DD` también vale. Tocar un día del mes con viaje abre la vista Hoy de esa fecha (como `?fecha=`); un día sin viaje no cambia la fecha.
 
+## Guía genérica (esquema 1)
+
+- **Obligatorios:** documento `{schema_version: 1, viajes: [...]}`; viaje con `id` único entre los dos documentos (1–96 caracteres, segmentos de minúsculas ASCII/dígitos separados por un solo guion), `inicio` y `fin` (fechas de calendario `YYYY-MM-DD`, `inicio <= fin`), `ficha: {activa: true}`. En Casa, marca el viaje como privado según el convenio anterior. Un ID no puede reutilizarse en el otro documento.
+- **Apertura:** `Abrir guía →` lleva a `/viajes/ficha/?viaje=<id>`. Solo aparece y abre si `activa` es exactamente `true`, no una cadena o un número. Excepción retrocompatible: Lisboa sin clave `ficha`, con objeto `ficha_lisboa` y sin desactivación explícita. Si hay clave `ficha` (incluso `null`), prevalece sin mezclar ambos bloques. `/viajes/lisboa/?fecha=YYYY-MM-DD` conserva ruta y fecha y solo mira Lisboa en Familia; un selector `viaje` no puede cambiar esa ruta. Sin guía válida se muestra «Guía no disponible».
+- **Cabecera opcional** dentro de `ficha`: `titulo`, `destino`, `subtitulo`, `grupo` (100 caracteres cada uno), `personas` (entero de 1 a 100), `chips` (hasta 8 textos de 60). Si no hay título seguro, se usa `viaje.titulo` sanitizado o «Guía de viaje». Fechas y número de personas forman chips de resumen.
+- **Zona** `ficha.tz`: nombre IANA, p. ej. `Asia/Kolkata`, `Europe/Lisbon` o `UTC`. Ausente o inválida: `Europe/Madrid`, salvo Lisboa legacy sin `tz` (mantiene `Europe/Lisbon`). Se usa para Hoy y para ordenar horas por instante, sin cambiar el reloj mostrado. `zona` en horarios puede omitirse, ser `viaje` o `madrid` (Lisboa legacy: `lisboa` o `madrid`). En ambas zonas `hora` cae en la fecha civil escrita en el bloque; no se reduce la diferencia módulo 24 h. En un cambio de hora, se ordena primero por la primera ocurrencia de una hora repetida; una hora inexistente va al final. No hagas pasar una hora no confirmada por exacta.
+- **Días opcionales** `ficha.dias` (hasta 31; primera fecha válida en duplicados): cada fecha va dentro del viaje. `tipo` admite `llegada`, `vuelta`, `visita`, `estancia`, `traslado` y `libre`; si falta o no se reconoce, «Día». `plan`, `horarios`, `lugar`, `tiempo`, `manana` tienen formas y límites de la tabla de abajo (800 por texto de plan/actividad/lugar, 400 para `tiempo` y `manana`). La selección solo acepta un `fecha` válido y presente; Atrás/Adelante restauran la selección, y «Hoy automático» quita el parámetro. Si Hoy no tiene entrada se muestra el primer día disponible.
+- **Vuelos y reservas opcionales:** mismas formas estructuradas de abajo. `comida`, `entrada`, `visita`, `traslado` usan hora del viaje; `hotel` usa hora local del viaje y `parking` su propia hora local. En fichas nuevas usa `reservas[]` para hotel y parking; los bloques antiguos se leen solo al adaptar Lisboa. No se registran fechas ni horas que falten.
+- **Extensiones opcionales:** los temas y extras se registran en código; el JSON solo selecciona los ya registrados. Sin `tema` conocido se usa la cabecera neutra; `tema: "oceano"` selecciona un estilo fijo. El único extra registrado es `utiles`: `extras: {"utiles": true}` habilita la tarjeta si `util` contiene datos válidos (`diferencia_horaria`, `entradas_app`, `amanecer`, `atardecer`). Lisboa conserva su `util` previo si no trae `extras`. Se ignoran en silencio las claves desconocidas (incluido `contador`), las activaciones que no sean el booleano `true` y los extras sin datos válidos. Añadir una extensión requiere registrarla en el lector, añadir su renderizador o CSS versionado y probarla; el JSON no suministra código, HTML, CSS, recursos ni importaciones.
+- **Permisos y colisiones:** se usa un token de Firebase. El navegador no prueba Casa si es Familia: solo se intenta con un claim `casa === true` verificado (no cuenta infantil) o un padre `/casa/` del mismo origen ya autorizado. Las reglas versionadas `viajesReader()` / `casaReader()` son la referencia; las reglas de Firestore del servidor son la autoridad final. La ficha de Casa solo se busca si el ID no está en un documento Familia válido y autorizado; una coincidencia Familia inactiva, malformada o duplicada nunca se sustituye por Casa. Duplicados dentro del ámbito no generan enlace ni guía. Denegación, ausencia y guía desactivada dan la misma salida a Familia. `viaje` y `fecha` nunca se usan para componer rutas de Firestore.
+- **Privacidad:** se usa el mismo filtro conservador de Lisboa en toda la guía, incluida la cabecera y las extensiones. Campos desconocidos se descartan; texto por `textContent`. Solo se forma un enlace Maps de Google con una `direccion` saneada; ni mapas embebidos ni geocodificación ni petición a Maps al mostrar la guía. No añadir enlaces, correos, importes, reservas identificables ni información sensible aunque un filtro no los detecte.
+
+### Ejemplo ficticio validado por `npm test` (no subir)
+
+<!-- ficha-generica:inicio -->
+```json
+{
+  "schema_version": 1,
+  "viajes": [
+    {
+      "id": "ciudad-de-papel",
+      "inicio": "2032-04-04",
+      "fin": "2032-04-06",
+      "ficha": {
+        "activa": true,
+        "titulo": "Paseo de papel",
+        "destino": "Ciudad de Papel",
+        "subtitulo": "Una visita imaginaria",
+        "grupo": "Grupo de ejemplo",
+        "personas": 3,
+        "chips": ["Primavera"],
+        "tz": "Asia/Kolkata",
+        "tema": "oceano",
+        "extras": { "utiles": true },
+        "util": { "diferencia_horaria": true },
+        "dias": [
+          {
+            "fecha": "2032-04-04",
+            "tipo": "visita",
+            "plan": ["Paseo por la plaza."],
+            "horarios": [
+              { "actividad": "Llamar a casa", "hora": "08:00", "zona": "madrid" },
+              { "actividad": "Encuentro en el museo", "hora": "09:30", "zona": "viaje" }
+            ],
+            "tiempo": "Cielo cubierto",
+            "lugar": { "nombre": "Museo de Papel", "descripcion": "Maquetas en el patio.", "direccion": "Calle de Papel 1" },
+            "manana": "Visita al jardín."
+          }
+        ]
+      }
+    }
+  ]
+}
+```
+<!-- ficha-generica:fin -->
+
+### Procedimiento para una guía nueva
+
+1. Confirma la audiencia fuera de Git. En un borrador privado local, reserva un ID único entre ámbitos y prepara solo campos confirmados. Al desactivar, usa `ficha.activa: false`; no borres la clave si hay datos legacy de Lisboa.
+2. Revisa el borrador con el lector `selectTrip` y comprueba el contenido visible, el selector, las horas, los límites y los campos descartados. En pruebas, usa **solo datos ficticios** y un HOME nuevo, sin credenciales ni red a servicios de datos. No ejecutes scripts de lectura, subida ni despliegue. Los tests del ejemplo proyectan cada campo; `npm run test:browser` usa Chrome (`CHROME_BIN`) y mocks exhaustivos, no Google ni Firestore reales. El workflow incluye también las tres suites Python.
+3. Cualquier futura actualización de datos requiere permiso expreso y separado de Álvaro, revisión privada de duplicados y de audiencia y comprobación de concurrencia sobre el destino exacto. Los scripts de subida no aplican una precondición al reemplazar `body`: no uses un ejemplo, una copia desfasada ni una ficha suelta. Este cambio de código no publica ni cambia datos o reglas vivas.
+
 ## Lisboa: contrato de Sincro (privado, esquema 1)
 
 ### De Otto a la ficha
 
-La fuente de los cambios es la entrada de Otto sobre Lisboa en `sincro/novedades-grokbot.md` del [repo privado gabinete](https://github.com/DonAlvaroGT/gabinete). Lee la entrada correspondiente por fecha y autor. Trabaja sobre el borrador privado existente y aplica solo lo que cambie en esa fuente: no sustituyas reservas, vuelos u otros datos confirmados por deducciones ni por este ejemplo. Si falta un día, un dato o su confirmación, no te lo inventes. El lector de referencia es [`lisboa/logic.mjs`](lisboa/logic.mjs), función `selectLisboa`.
+La fuente de los cambios es la entrada de Otto sobre Lisboa en `sincro/novedades-grokbot.md` del [repo privado gabinete](https://github.com/DonAlvaroGT/gabinete). Lee la entrada correspondiente por fecha y autor. Trabaja sobre el borrador privado existente y aplica solo lo que cambie en esa fuente: no sustituyas reservas, vuelos u otros datos confirmados por deducciones ni por este ejemplo. Si falta un día, un dato o su confirmación, no te lo inventes. El lector común es [`ficha/logic.mjs`](ficha/logic.mjs), función `selectTrip(cuerpo, "lisboa")`.
 
 El cuerpo JSON lleva `schema_version: 1` (número), `viajes` como lista y exactamente un viaje con `id: "lisboa"`. En ese viaje, `inicio` y `fin` son fechas reales `YYYY-MM-DD` (año 1000–9999, con ceros en mes y día e `inicio <= fin`), y `ficha_lisboa` es un objeto. En el documento real modifica solo `ficha_lisboa`; el destino es `casa_json/viajes`, accesible a las cuentas autorizadas de Viajes, no solo las de Casa. No leas ni modifiques `casa_json/viajes_casa` para esta tarea.
 
@@ -60,7 +122,8 @@ El lector cuenta caracteres como `String.length` de JavaScript (unidades UTF-16)
 
 - En texto ya normalizado se admiten letras y marcas de acento Unicode, dígitos `0–9`, espacio normal y esta puntuación: `. , ; : · ' ’ ( ) º ª – & / - ~ ° % → « » ¡ ! ¿ ?`. No se admiten comillas dobles rectas ni curvas (`"`, `“”`), raya larga `—`, `+`, `*`, corchetes `[]`, `#`, emojis ni caracteres de control o formato, incluidos saltos de línea, tabuladores y marcas invisibles de dirección. Las comillas del propio JSON son sintaxis; escribir `\"` dentro de una cadena no hace que el lector acepte la comilla. Quita el marcado Markdown; usa `«»`, guion `-` o semirraya `–` cuando corresponda, y separa los párrafos en entradas donde se admitan listas.
 - Aunque los caracteres sean válidos, el filtro comprueba el texto entero sin distinguir mayúsculas para la mayoría de los patrones. Rechaza correos, HTML, símbolos de moneda, protocolos (`https:`, `file:`, `mailto:`, etc.), `//`, IP y dominios como `alvarogt.com` aunque no tengan enlace. Rechaza términos como `confirmación` / `confirmacion`, `precio`, `importe`, `coste`, `compra`, `euros`, `USD`, `PNR`, `QR`, `localizador`, `contraseña`, `modelo`, `matrícula` y términos de movilidad (`PMR`, `silla de ruedas`, etc.). No incluyas esa información, aunque esté redactada de otra forma.
-- Rechaza números de 6 o más dígitos seguidos, decimales con dos cifras (`12,00` o `12.00`), agrupaciones de miles (`1.300` o `1 300`) y cifras con moneda. Un código postal como `28042` puede pasar solo; `reserva 28042`, `referencia 28042` o `código de reserva` no. También se detectan códigos detrás de «Reserva» (5 a 8 mayúsculas o dígitos) y palabras ASCII de 5 o más caracteres que mezclan letras y números (`AbC123`). En texto, `IB` en mayúsculas seguido de 1 a 4 dígitos (`IB535`) es la excepción explícita para la detección de matrículas y códigos mixtos; `ib535` no lo es. Un código corto como `ZZ17` pasa como texto por longitud, no por una excepción de vuelos. Para vuelos usa `vuelos[].codigo`, con su patrón propio.
+- Rechaza números de 6 o más dígitos seguidos, decimales con dos cifras (`12,00` o `12.00`) y cifras con símbolo o palabra de moneda o importe, incluso pegada al número. El separador de miles solo no indica un importe: pasan `Subida de 1.200 m` y `3.500 km`; se descartan `1.200 euros`, `1.200 rupias`, `1.200 INR`, `Pago 1.200`, `Cuesta 1.200` y `Tarifa 1.200`. Un código postal como `28042` puede pasar solo; `reserva 28042`, `referencia 28042` o `código de reserva` no. También se detectan códigos detrás de «Reserva» (5 a 8 mayúsculas o dígitos) y palabras ASCII de 5 o más caracteres que mezclan letras y números (`AbC123`).
+- Para vuelos usa `vuelos[].codigo`. En `plan`, `horarios[].actividad` y el texto de `lugar` (incluidos `nombre` y `descripcion`, no `direccion`), escribe `Vuelo AF1001` o `Vuelo: A7123B`: se admite el mismo formato IATA en mayúsculas de la tabla anterior. Pon la etiqueta `Vuelo` delante de cada código, incluso si es corto (`Vuelo AA1`). Sin etiqueta solo se conserva la forma histórica `IB` más 1–4 dígitos. Se descartan códigos ambiguos como `AB1234` y `X12345` si aparecen solos. La excepción solo cubre el tramo exacto del vuelo: `Vuelo AF1001 AB` y `Vuelo AB1234-CD` se descartan por el patrón de matrícula. Las menciones de reserva, referencia, localizador o matrícula prevalecen incluso con etiqueta.
 - El detector de matrículas también encuentra formatos separados por guiones o espacios (por ejemplo, `1234 BCD`, `M 1234 AB` y `AB-12-CD`). Por eso **`del 25 al 28 de diciembre` se descarta**: `al 28 de` encaja en el patrón. Comprobado con el lector: `25–28 de diciembre` y `el 25 de diciembre` sí pasan. Las excepciones de fecha solo cubren coincidencias exactas como `el 25 de diciembre`, `el 25 es festivo`, `de 1755` o `en 1834`; una matrícula contigua o solapada sigue descartando el texto. No cambies el filtro para que pase un párrafo y nunca uses reformulaciones para introducir datos que no deban aparecer.
 
 ### Ejemplo completo (datos ficticios, no subir)
@@ -138,7 +201,7 @@ Este JSON es un cuerpo de prueba, no un sustituto del documento real. Fechas, no
 ### Validación y subida segura
 
 1. Prepara la ficha en el borrador privado, fuera del repositorio web (directorio `0700`, archivo `0600`). Sin el sí explícito de Álvaro para la subida no toques Firestore. No guardes datos reales, fuentes, tokens ni credenciales en Git, una PR, CI, archivos estáticos o logs.
-2. Prueba en privado con `selectLisboa`: carga el candidato en memoria y compara cada texto, fecha, hora y dirección con lo que se espera ver, no solo el número de elementos. Revisa también que nada privado haya quedado en campos que sí se leen. Corrige el borrador o consulta si falta un dato; no rellenes ni hagas pasar contenido sensible. En el repo, `npm test` comprueba el ejemplo de arriba con el mismo lector.
+2. Prueba en privado con `selectTrip(cuerpo, "lisboa")`: carga el candidato en memoria y compara cada texto, fecha, hora y dirección con lo que se espera ver, no solo el número de elementos. Revisa también que nada privado haya quedado en campos que sí se leen. Corrige el borrador o consulta si falta un dato; no rellenes ni hagas pasar contenido sensible. En el repo, `npm test` comprueba el ejemplo de arriba con el mismo lector.
 3. Solo tras el sí, relee en privado el `body` vigente de `casa_json/viajes` con la identidad autorizada. Comprueba el esquema y el viaje único. En una copia privada del JSON canónico sustituye solo esa `ficha_lisboa`; compara el resto del JSON de forma estructural, incluidos los demás viajes, fechas y metadatos. Aborta si falta el documento, cambia la base o hay discrepancias. No uses el ejemplo ni copies o subas `viajes_casa`.
 4. Coordina que no haya otra escritura y reconfirma la versión vigente justo antes de ejecutar, desde la raíz del repo, `python3 go/casa_put_json.py --name viajes/viajes.json --file /ruta/privada/viajes.json`. `--name` apunta a `casa_json/viajes`; `--file` es la copia canónica completa, no la ficha suelta. El script reemplaza el campo `body` entero, no hace merge ni aplica una precondición de concurrencia. No ejecutes si no puedes descartar una edición concurrente.
 5. Relee el mismo documento en privado: verifica que el nuevo `body` coincide con el candidato y que solo cambió la ficha. Vuelve a pasar el lector y comprueba la ficha con acceso autorizado. Informa solo del resultado. Si la verificación falla, para y avisa; no reintentes ni reviertas a ciegas.

@@ -61,3 +61,5 @@ exclude:
   - testdata
   - test
   - scripts
+  - package-lock.json
+  - node_modules

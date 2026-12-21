@@ -20,7 +20,7 @@ test('parseViajes exige schema 1 y lista', () => {
   assert.equal(p.schema_version, 1);
 });
 
-test('mergeViajes oculta privado sin doc de casa', () => {
+test('mergeViajes nunca muestra registros privados mal ubicados en Familia', () => {
   const pub = {
     schema_version: 1,
     viajes: [
@@ -32,7 +32,7 @@ test('mergeViajes oculta privado sin doc de casa', () => {
   assert.deepEqual(solo.viajes.map((v) => v.id), ['abierto']);
   const casa = { schema_version: 1, viajes: [{ id: 'casa-1', titulo: 'Norte', privado: true }] };
   const both = mergeViajes(pub, casa);
-  assert.equal(both.viajes.some((v) => v.id === 'oculto'), true);
+  assert.equal(both.viajes.some((v) => v.id === 'oculto'), false);
   assert.equal(both.viajes.some((v) => v.id === 'casa-1'), true);
 });
 

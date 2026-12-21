@@ -125,5 +125,5 @@ test('js público no trae viajes ni emails', () => {
   assert.equal(html.includes('tile.openstreetmap.org') || app.includes('tile.openstreetmap.org'), true);
   assert.equal(html.includes('leaflet'), true);
   assert.equal(app.includes('casaDoc(\'viajes\')') || app.includes('casaDoc("viajes")'), true);
-  assert.equal(app.includes('viajes_casa'), true);
+  assert.equal(app.includes('const token = await viajeCasaToken'), true);
 });

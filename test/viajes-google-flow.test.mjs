@@ -4,13 +4,15 @@ import { setImmediate } from 'node:timers/promises';
 import test from 'node:test';
 import { createGoogleLogin, googlePopupErrorMessage } from '../google-login.mjs';
 import * as viajes from '../viajes/logic.mjs';
-import * as lisboa from '../viajes/lisboa/logic.mjs';
+import * as ficha from '../viajes/ficha/logic.mjs';
+import * as clock from '../viajes/ficha/clock.mjs';
+import * as access from '../viajes/access.mjs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const routes = [
   ['/viajes/', '#gate-sign-in', '#gate-status', read('../viajes/index.html').match(/<script type="module">([\s\S]*?)<\/script>/)[1]],
-  ['/viajes/lisboa/', '#sign-in', '#status', read('../viajes/lisboa/app.mjs')]
+  ...['/viajes/lisboa/', '/viajes/ficha/'].map(path => [path, '#sign-in', '#status', read('../viajes/ficha/app.mjs')])
 ];
 
 // Ejecuta la puerta de cada página. Solo se sustituyen el DOM, la red y el SDK de Firebase.
@@ -22,6 +24,7 @@ async function mount([path, buttonId, statusId, source], { popupCode, redirect, 
   standalone.hidden = true;
   const nodes = new Map([[buttonId, button], ['#google-standalone', standalone]]);
   const document = {
+    addEventListener() {},
     querySelector(id) {
       if (!nodes.has(id)) nodes.set(id, Object.assign(new EventTarget(), {
         classList: { add() {}, remove() {} }, replaceChildren() {}, removeAttribute() {}, setAttribute() {}
@@ -31,7 +34,7 @@ async function mount([path, buttonId, statusId, source], { popupCode, redirect, 
     body: { classList: { add() {}, remove() {} } },
     documentElement: { classList: { add() {} } }
   };
-  const location = new URL(`${path}?fecha=2032-04-04#hoy`, 'http://localhost');
+  const location = new URL(`${path}?${path === '/viajes/ficha/' ? 'viaje=ejemplo&' : ''}fecha=2032-04-04#hoy`, 'http://localhost');
   const window = new EventTarget();
   window.parent = frame ? { location } : window;
   const service = { currentUser: null };
@@ -62,7 +65,7 @@ async function mount([path, buttonId, statusId, source], { popupCode, redirect, 
   };
   const firestore = {
     getFirestore() {}, doc: (_db, collection, id) => `${collection}/${id}`,
-    async getDoc(doc) { calls.push(doc); throw new Error('permission-denied'); }
+    async getDocFromServer(doc) { calls.push(doc); throw new Error('permission-denied'); }
   };
   const fetch = async (url, opts) => {
     if (url === '/tablon/firebase.public.json') return { ok: true, json: async () => ({ projectId: 'test-project' }) };
@@ -74,7 +77,8 @@ async function mount([path, buttonId, statusId, source], { popupCode, redirect, 
     read('../viajes/google-access.mjs').replace(/^import .*\n/m, '').replace('export function ', 'function ') + '\nreturn { createViajesGoogle };')(
     window, location, createGoogleLogin, googlePopupErrorMessage
   );
-  const local = { 'google-access.mjs': { createViajesGoogle }, 'logic.mjs': path === '/viajes/' ? viajes : lisboa, 'lisboa/logic.mjs': lisboa };
+  const local = { 'google-access.mjs': { createViajesGoogle }, 'logic.mjs': path === '/viajes/' ? viajes : ficha, 'ficha/logic.mjs': ficha, 'clock.mjs': clock,
+    'access.mjs': access, 'shell.mjs': { mountShell() {} } };
   const remote = { 'firebase-app.js': { initializeApp() {} }, 'firebase-auth.js': auth, 'firebase-firestore.js': firestore };
   const script = source
     .replace(/import\s+\{([^}]+)\}\s+from\s+['"]([^'"]+)['"];?/g, (_, bindings, url) =>
@@ -133,7 +137,7 @@ for (const route of routes) {
     await ui.click();
     assert.deepEqual(ui.calls.slice(2), ['popup']);
     assert.equal(ui.standalone.hidden, false);
-    assert.equal(ui.standalone.href, `http://localhost${path}?fecha=2032-04-04#hoy`);
+    assert.equal(ui.standalone.href, `http://localhost${path}?${path === '/viajes/ficha/' ? 'viaje=ejemplo&' : ''}fecha=2032-04-04#hoy`);
     assert.equal(ui.button.disabled, false);
   });
 
@@ -141,7 +145,7 @@ for (const route of routes) {
     const ui = await mount(route, { returnCode: 'user' });
     assert.deepEqual(ui.calls.slice(0, 4), ['getAuth', 'setPersistence', 'getRedirectResult', 'casa_json/viajes']);
     assert.ok(ui.app.hidden);
-    assert.match(ui.status(), /no autorizada|denegado/);
+    assert.match(ui.status(), /no autorizada|Guía no disponible/);
   });
 
   test(`${path} un retorno con error deja el acceso disponible`, async () => {

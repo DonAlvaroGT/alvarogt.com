@@ -5,6 +5,7 @@ from pathlib import Path
 HTML = (Path(__file__).resolve().parent / "index.html").read_text(encoding="utf-8")
 LOGIC = (Path(__file__).resolve().parent / "logic.mjs").read_text(encoding="utf-8")
 GOOGLE = (Path(__file__).resolve().parent / "google-access.mjs").read_text(encoding="utf-8")
+ACCESS = (Path(__file__).resolve().parent / "access.mjs").read_text(encoding="utf-8")
 SRC = HTML + "\n" + LOGIC
 
 
@@ -12,7 +13,7 @@ class ViajesEmbeddedTests(unittest.TestCase):
     def test_embedded_hides_salir_and_inherits_casa(self):
         self.assertIn("html.embedded", HTML)
         self.assertIn("parentOk", HTML)
-        self.assertIn("__casaAuth", HTML)
+        self.assertIn("parentCasa(window, location)", HTML)
         self.assertIn("enterFromParent", HTML)
         self.assertIn("parentIdToken", HTML)
         self.assertIn('id="google-sign-out"', HTML)
@@ -122,7 +123,9 @@ class ViajesEmbeddedTests(unittest.TestCase):
         self.assertIn("function mergeQuien", HTML)
         self.assertIn("function loadViajesCasa", HTML)
         self.assertIn("function esPrivado", HTML)
-        self.assertIn("casaDoc('viajes_casa')", HTML)
+        self.assertIn("const token = await viajeCasaToken(window, location, authService);", HTML)
+        self.assertIn("if (!token || generation !== accessGeneration) return null;", HTML)
+        self.assertIn("doc: CASA_TRAVEL_DOC", HTML)
         self.assertIn("casaDoc('viajes')", HTML)
         self.assertIn("pubTrips.filter((v) => !esPrivado(v))", SRC)
         self.assertNotIn("Tia Norte", HTML)
@@ -133,13 +136,14 @@ class ViajesEmbeddedTests(unittest.TestCase):
         body = HTML[start:end]
         self.assertIn("await casaDoc('viajes')", body)
         self.assertIn("mergeViajes(payload, casaData)", body)
-        self.assertLess(body.index("if (generation !== accessGeneration) return;"), body.index("syncLisboaLink(payload)"))
+        self.assertLess(body.index("if (generation !== accessGeneration) return;"), body.index("guides = guideLinks(payload, casaData)"))
 
-    def test_lisboa_access_is_in_authenticated_view_and_not_in_the_gate(self):
-        self.assertIn('<p id="gate-status" role="status">', HTML)
-        self.assertLess(HTML.index('<div id="app" hidden>'), HTML.index('<p id="lisboa-access" hidden>'))
-        self.assertIn("identifyLisboaTrip(shared)", HTML)
-        self.assertIn("syncLisboaLink(null)", HTML)
+    def test_guides_are_on_authenticated_cards_not_in_the_gate(self):
+        gate = HTML[HTML.index('<p id="gate-status" role="status">'):HTML.index('<div id="app" hidden>')]
+        self.assertNotIn("Abrir guía", gate)
+        self.assertIn("const guideHref = guides.get(v);", HTML)
+        self.assertIn("Abrir guía →", HTML)
+        self.assertIn("guides.clear();", HTML)
 
     def test_resumen_cronologico_y_marca_casa(self):
         self.assertIn("function tripChrono", HTML)
@@ -238,7 +242,8 @@ class ViajesEmbeddedTests(unittest.TestCase):
         self.assertIn("hidden>Admin</button>", HTML)
         self.assertIn("let casaAdmin = false;", HTML)
         self.assertIn("btn.hidden = !casaAdmin", HTML)
-        self.assertIn("claims.casa === true", HTML)
+        self.assertIn("claimedCasaToken(user)", HTML)
+        self.assertIn("claims.casa === true", ACCESS)
         self.assertIn("manageViajesCasa", HTML)
         self.assertIn("VIAJES_CASA_FN", HTML)
         self.assertIn("Authorization: 'Bearer '", HTML)
@@ -354,6 +359,18 @@ class ViajesPrivadosTests(unittest.TestCase):
         self.assertEqual(casa["quien"]["order"], ["SoloCasa"])
         self.assertIn("Lucita y Álvaro", pub["quien"]["order"])
         self.assertNotIn("Lucita y Álvaro", casa["quien"]["order"])
+
+    def test_split_rechaza_colisiones_sin_sobrescribir(self):
+        from split_viajes import combine_docs, split_doc
+
+        a = {"id": "ejemplo"}
+        b = {"id": "ejemplo", "privado": True}
+        with self.assertRaises(ValueError):
+            combine_docs({"viajes": [a]}, {"viajes": [b]})
+        with self.assertRaises(ValueError):
+            split_doc({"viajes": [a, b]})
+        with self.assertRaises(ValueError):
+            split_doc({"viajes": [a, a]})
 
     def test_function_casa_no_publico(self):
         fn = (self.repo / "tablon" / "functions" / "src" / "viajes-casa.mjs").read_text(encoding="utf-8")

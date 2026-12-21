@@ -1,8 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { effectiveDate, identifyLisboaTrip, itinerary, lisboaCardHref, madridDifference, mapsHref, readLisboaDocument, selectDay, selectLisboa, sortSchedule, validDate } from './logic.mjs';
-import { mergeViajes } from '../logic.mjs';
+import { guideLinks, itinerary, mapsHref, resolveTrip, selectDay, selectTrip, validDate } from '../ficha/logic.mjs';
+import { localDate, madridDifference as difference, sortSchedule as sort } from '../ficha/clock.mjs';
+
+const tz = 'Europe/Lisbon';
+const selectLisboa = body => selectTrip(body, 'lisboa');
+const madridDifference = fecha => difference(fecha, tz) / 60;
+const sortSchedule = (fecha, entries) => sort(fecha, entries, tz);
 
 const payload = ficha => ({ schema_version: 1, viajes: [
   { id: 'otro', inicio: '2032-04-04', fin: '2032-04-06' },
@@ -20,18 +25,19 @@ const dias = [
 ];
 
 test('la fecha local es la de Lisboa, también al cambiar a horario de verano', () => {
-  assert.equal(effectiveDate('', new Date('2032-04-03T23:10:00Z')), '2032-04-04');
-  assert.equal(effectiveDate('', new Date('2032-01-03T23:10:00Z')), '2032-01-03');
+  assert.equal(localDate(tz, new Date('2032-04-03T23:10:00Z')), '2032-04-04');
+  assert.equal(localDate(tz, new Date('2032-01-03T23:10:00Z')), '2032-01-03');
   assert.equal(madridDifference('2032-04-04'), 1);
   assert.equal(madridDifference('2032-01-04'), 1);
 });
 
 test('override estricto: fecha real, formato canónico y parámetro único', () => {
-  const now = new Date('2032-01-05T00:00:00Z');
-  assert.equal(effectiveDate('?fecha=2032-02-29', now), '2032-02-29');
+  const now = new Date('2032-04-04T12:00:00Z');
+  const trip = selectLisboa(payload({ dias }));
+  assert.equal(selectDay(trip, '?fecha=2032-04-06', now).dia.fecha, '2032-04-06');
   for (const search of ['?fecha=2031-02-29', '?fecha=2032-04-31', '?fecha=2032-4-04',
-    '?fecha=2032-04-04%0A', '?fecha=2032-04-04T00:00:00Z', '?fecha=2032-04-04&fecha=2032-04-05']) {
-    assert.equal(effectiveDate(search, now), '2032-01-05');
+    '?fecha=2032-04-06%0A', '?fecha=2032-04-06T00:00:00Z', '?fecha=2032-04-05&fecha=2032-04-06']) {
+    assert.equal(selectDay(trip, search, now).dia.fecha, '2032-04-04');
   }
   assert.equal(validDate(null), null);
 });
@@ -45,41 +51,20 @@ test('identidad exacta, única y compatible con el cuerpo compartido', () => {
   assert.equal(selectLisboa(payload(null)), null);
 });
 
-test('enlace local solo para el viaje identificado en el documento compartido, con o sin ficha', () => {
+test('Lisboa enlaza la guía común solo con ficha activa o adaptada; jamás usa el documento de Casa en la ruta antigua', async () => {
   const shared = payload({ dias });
-  const privateDoc = payload({ dias });
-  const [other, lisboa] = shared.viajes;
-  other.titulo = 'Lisboa';
-  lisboa.detalle = 'https://example.test/no-usar';
-  const source = identifyLisboaTrip(shared).source;
-  assert.deepEqual(mergeViajes(shared, privateDoc).viajes.map(card => lisboaCardHref(source, card)), [null, '/viajes/lisboa/']);
-  assert.equal(lisboaCardHref(source, privateDoc.viajes[1]), null);
-  for (const ficha of [undefined, null, [], {}]) {
-    const body = payload(ficha);
-    assert.equal(lisboaCardHref(identifyLisboaTrip(body).source, body.viajes[1]), '/viajes/lisboa/');
+  assert.equal(guideLinks(shared, null).get(shared.viajes[1]), '/viajes/ficha/?viaje=lisboa');
+  for (const ficha of [undefined, null, [], { activa: false }]) assert.equal(guideLinks(payload(ficha), null).size, 0);
+  for (const ficha of [{ activa: false }, {}, null, { activa: 'true' }]) {
+    const disabled = payload({ dias });
+    disabled.viajes[1].ficha = ficha;
+    assert.equal(guideLinks(disabled, null).size, 0);
+    assert.equal(selectLisboa(disabled), null);
   }
-  for (const bad of [{ ...shared, viajes: [lisboa, lisboa] }, { ...shared, viajes: [other] },
-    { ...shared, viajes: [{ ...lisboa, fin: '2032-04-31' }] }, { ...shared, schema_version: 2 }]) {
-    assert.equal(identifyLisboaTrip(bad).source, undefined);
-  }
-  const sharedWithoutLisboa = { ...shared, viajes: [other] };
-  assert.ok(mergeViajes(sharedWithoutLisboa, privateDoc).viajes.every(card =>
-    lisboaCardHref(identifyLisboaTrip(sharedWithoutLisboa).source, card) === null));
-});
-
-test('lectura: distingue sesión, rechazo, documento ausente, ficha ausente y ficha incompatible', () => {
-  const firestore = stringValue => ({ fields: { body: { stringValue } } });
-  const read = body => readLisboaDocument(200, firestore(JSON.stringify(body)));
-  for (const [status, kind] of [[401, 'session'], [403, 'denied'], [404, 'document'], [503, 'read']]) {
-    assert.deepEqual(readLisboaDocument(status, null), { kind });
-  }
-  assert.deepEqual(readLisboaDocument(200, {}), { kind: 'incompatible' });
-  assert.deepEqual(readLisboaDocument(200, firestore('{')), { kind: 'incompatible' });
-  assert.deepEqual(read({ schema_version: 2, viajes: [] }), { kind: 'incompatible' });
-  assert.deepEqual(read({ schema_version: 1, viajes: [] }), { kind: 'missing' });
-  assert.deepEqual(read(payload(null)), { kind: 'missing' });
-  assert.deepEqual(read(payload([])), { kind: 'incompatible' });
-  assert.deepEqual(read(payload({ dias })), { kind: 'ready', data: selectLisboa(payload({ dias })) });
+  const calls = [];
+  const read = doc => { calls.push(doc); return payload(null); };
+  assert.equal(await resolveTrip({ read, id: 'lisboa', casa: true, legacyRoute: true }), null);
+  assert.deepEqual(calls, ['viajes']);
 });
 
 test('elige el día activo sin alterar el itinerario completo; incluye los límites', () => {
@@ -117,7 +102,7 @@ test('no proyecta campos no permitidos ni conserva texto con señales de datos s
   assert.equal(trip.personas, null);
   assert.deepEqual(trip.hotel, { nombre: null, direccion: 'Rua de Exemplo 1, 1234-567', noches: 2 });
   assert.deepEqual(trip.parking, { ubicacion: null, entrega: '08:00', recogida: null });
-  assert.deepEqual(trip.util, { diferencia: true, amanecer: null, atardecer: null, entradas: false });
+  assert.deepEqual(trip.extras.utiles, { diferencia: true, amanecer: null, atardecer: null, entradas: false });
   assert.deepEqual(trip.dias[0].plan, []);
   assert.doesNotMatch(JSON.stringify(trip), /solo-no-proyectar/);
 });
@@ -134,7 +119,7 @@ test('vuelos exigen código, IATA y horas en ambos extremos; descartan extras', 
 test('tarjetas opcionales sin datos válidos quedan ausentes', () => {
   const trip = selectLisboa(payload({ dias: false, vuelos: [null], hotel: {},
     parking: { ubicacion: '<script>' }, util: { amanecer: '07h' } }));
-  assert.deepEqual([trip.dias, trip.vuelos, trip.hotel, trip.parking, trip.util], [[], [], null, null, null]);
+  assert.deepEqual([trip.dias, trip.vuelos, trip.hotel, trip.parking, trip.extras.utiles], [[], [], null, null, undefined]);
 });
 
 test('Hoy proyecta los cinco campos; ordena horarios por Lisboa conservando las horas locales', () => {
@@ -186,7 +171,7 @@ test('las fechas no blanquean matrículas, ni siquiera si comparten el año', ()
 
 test('el filtro descarta datos privados en los cinco campos del día', () => {
   const privados = ['<b>HTML</b>', 'https://example.test', 'example.test', 'a@example.test', 'mailto:oculto',
-    '34,99', '1.300', '10EUR', '£20', '20 €', 'Localizador QWERTY', 'Reserva X12345', 'Reserva: QWERTY',
+    '34,99', '1.300 euros', '10EUR', '£20', '20 €', 'Localizador QWERTY', 'Reserva X12345', 'Reserva: QWERTY',
     'N.º de reserva: 28042', 'reserva 28042', 'RESERVA NÚMERO ABCDEF', 'Referencia 28042',
     '1234 BCD', 'AB-12-CD', '12 AB 34', 'coche 1234BCD', 'Movilidad reducida', 'Silla de ruedas'];
   for (const privado of privados) {
@@ -288,23 +273,24 @@ test('el ejemplo ficticio del contrato de Sincro conserva todos sus campos en el
 
   // Solo las traducciones y valores por defecto esperados; los textos se comparan literalmente.
   assert.deepEqual(selectLisboa(example), {
-    inicio, fin, grupo, personas, vuelos,
+    inicio, fin, tz, legacy: true, titulo: 'Lisboa', destino: null, subtitulo: null, grupo, personas,
+    chips: [], tema: null, vuelos,
     dias: dias.map(({ tipo, horarios, ...day }) => ({
       ...day, tipo: tipos.get(tipo),
       horarios: horarios.map(({ zona, ...row }) => ({ ...row, zona: zona === 'madrid' ? 'hora de Madrid' : null }))
     })),
     reservas: [{ hora: null, hasta: null, ...comida, tipo: 'Comida' }, { ...entrada, tipo: 'Entradas' }],
     hotel: detail('hotel'), parking: detail('parking'),
-    util: { diferencia: util.diferencia_horaria, amanecer: util.amanecer, atardecer: util.atardecer, entradas: util.entradas_app }
+    extras: { utiles: { diferencia: util.diferencia_horaria, amanecer: util.amanecer, atardecer: util.atardecer, entradas: util.entradas_app } }
   });
 });
 
 test('los ejemplos del contrato de Sincro coinciden con la puntuación y los patrones del lector', () => {
   const aceptados = ['«Visita» – patio', 'Mañana: desayuno en el hotel', 'Tarde-noche', 'Después', 'Mediodía', 'Tarde',
-    '25–28 de diciembre', 'el 25 de diciembre', '28042', 'IB535', 'IB1234', 'ZZ17'];
+    '25–28 de diciembre', 'el 25 de diciembre', '28042', 'IB535', 'IB1234', 'Vuelo ZZ17'];
   const rechazados = ['"Visita"', '“Visita”', 'Visita — patio', 'Visita + patio', 'Visita * patio', '[Visita]', '# Visita',
     'Visita\nPatio', 'Confirmación', 'confirmacion', 'Precio', 'alvarogt.com', '123456', 'AbC123', 'ib535',
-    'del 25 al 28 de diciembre'];
+    'del 25 al 28 de diciembre', 'ZZ17'];
   assert.deepEqual(projectDay({ plan: aceptados }).plan, aceptados);
   assert.deepEqual(projectDay({ plan: rechazados }).plan, []);
 });

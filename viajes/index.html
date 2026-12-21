@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex,nofollow">
   <title>Viajes · Álvaro GT</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32" type="image/x-icon">
-  <!-- viajes-build: 20261220h -->
+  <!-- viajes-build: 20261221a -->
   <style>
     :root {
       color-scheme: light;
@@ -211,7 +211,6 @@
   <div id="app" hidden>
     <main class="wrap">
       <div id="local-banner" class="banner" hidden></div>
-      <p id="lisboa-access" hidden><a class="demo" id="lisboa-link">Abrir ficha de Lisboa →</a></p>
       <section class="clocks" id="clocks" aria-label="Hora y tiempo"></section>
       <section class="days" id="days" aria-live="polite"></section>
       <section class="months" id="month-view" aria-label="Calendario"></section>
@@ -262,8 +261,9 @@ import {
   viajesFiltrados,
   tripChrono as tripChronoFn,
   tripsCovering as tripsCoveringFn,
-} from './logic.mjs?v=20261129a';
-import { identifyLisboaTrip, lisboaCardHref } from './lisboa/logic.mjs?v=20261220h';
+} from './logic.mjs?v=20261221';
+import { guideLinks } from './ficha/logic.mjs?v=20261221c';
+import { CASA_TRAVEL_DOC, claimedCasaToken, parentCasa, readTravelDoc, viajeCasaToken } from './access.mjs?v=20261221';
 import { createViajesGoogle } from './google-access.mjs?v=20261220e';
 const embedded = (() => { try { return window.parent !== window && window.parent.location.origin === location.origin; } catch { return false; } })();
 if (embedded) document.documentElement.classList.add('embedded');
@@ -480,7 +480,16 @@ function flightCard(v) {
 }
 
 let data = null;
-let lisboaSource = null;
+function safeDetailHref(value) {
+  if (typeof value !== 'string' || /[\p{Cc}\p{Cf}]/u.test(value)) return null;
+  try {
+    const url = new URL(value, location.origin);
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return null;
+    if (/^\/viajes\/(?:ficha|lisboa)(?:\/|$)/u.test(url.pathname)) return null;
+    return url.href;
+  } catch { return null; }
+}
+let guides = new Map();
 let started = false;
 let monthOffset = 0;
 const QUIEN_LS = 'viajes.quien';
@@ -571,7 +580,8 @@ function dayPlaceBody(place, wxId, withMap) {
   const flightCodes = (place.vuelos || []).map(v => v.codigo).filter(Boolean);
   const items = (place.items || []).filter(it => !flightCodes.some(c => String(it.texto).includes(c))).map(it => `<li><strong>${esc(it.hora || '')}</strong> ${esc(it.texto)}${it.confirmar ? ' <span class="confirm">· Confirmar en la app</span>' : ''}</li>`).join('');
   const flights = (place.vuelos || []).map(flightCard).join('');
-  const link = place.detalle ? `<p class="meta"><a href="${esc(place.detalle)}">Detalle del viaje →</a></p>` : '';
+  const detailHref = safeDetailHref(place.detalle);
+  const link = detailHref ? `<p class="meta"><a href="${esc(detailHref)}">Detalle del viaje →</a></p>` : '';
   const hotel = place.hotel ? `<p class="copy"><strong>Hotel:</strong> ${esc(place.hotel)}</p>` : '';
   const map = (withMap && place.latitud != null && place.longitud != null) ? `<div class="map-wrap"><iframe title="Mapa ${esc(place.label)}" src="${esc(osmEmbed(place.latitud, place.longitud))}" loading="lazy"></iframe><a href="${esc(osmLink(place.latitud, place.longitud))}" target="_blank" rel="noopener">OpenStreetMap · ${esc(place.label)}</a></div>` : '';
   return `
@@ -639,6 +649,7 @@ function tripChrono(a, b) {
   return tripChronoFn(a, b);
 }
 async function renderTrips() {
+  const generation = accessGeneration;
   const today = todayKey();
   const abiertos = viajesVisibles().filter(v => today <= v.fin).slice().sort(tripChrono);
   const hechos = viajesVisibles().filter(v => today > v.fin).slice().sort(tripChrono);
@@ -653,7 +664,8 @@ async function renderTrips() {
       + ' – ' +
       new Intl.DateTimeFormat('es-ES', {day:'numeric', month:'short', timeZone: casa}).format(new Date(v.fin + 'T12:00:00Z'));
     const casaMark = esPrivado(v) ? ' <span class="solo-casa">solo casa</span>' : '';
-    const lisboaHref = lisboaCardHref(lisboaSource, v);
+    const guideHref = guides.get(v);
+    const detailHref = safeDetailHref(v.detalle);
     const adminBtns = (casaAdmin && esPrivado(v))
       ? `<div class="trip-admin"><button type="button" class="demo" data-edit-viaje="${esc(v.id)}">Editar</button></div>`
       : '';
@@ -663,7 +675,7 @@ async function renderTrips() {
         <h3>${esc(v.titulo)}${casaMark}</h3>
         <p class="meta">${esc(v.quien)}</p>
         <p class="meta">${esc(cities)}</p>
-        ${lisboaHref ? `<p class="meta"><a href="${lisboaHref}">Abrir ficha de Lisboa →</a></p>` : v.detalle ? `<p class="meta"><a href="${esc(v.detalle)}">Abrir detalle →</a></p>` : ''}
+        ${guideHref ? `<p class="meta"><a href="${esc(guideHref)}">Abrir guía →</a></p>` : detailHref ? `<p class="meta"><a href="${esc(detailHref)}">Abrir detalle →</a></p>` : ''}
         ${adminBtns}
       </div>
       <div>
@@ -672,9 +684,11 @@ async function renderTrips() {
       </div>
     </article>`;
   };
-  document.querySelector('#trip-list').innerHTML = abiertos.length
+  const openCards = abiertos.length
     ? (await Promise.all(abiertos.map(v => card(v, false)))).join('')
     : '<p class="meta">No hay viajes pendientes.</p>';
+  if (generation !== accessGeneration) return;
+  document.querySelector('#trip-list').innerHTML = openCards;
   const pastWrap = document.querySelector('#past-wrap');
   const pastList = document.querySelector('#past-list');
   const pastToggle = document.querySelector('#past-toggle');
@@ -690,7 +704,9 @@ async function renderTrips() {
   }
   pastWrap.hidden = false;
   if (pastToggle) pastToggle.textContent = `Terminados (${hechos.length})`;
-  pastList.innerHTML = (await Promise.all(hechos.map(v => card(v, true)))).join('');
+  const pastCards = (await Promise.all(hechos.map(v => card(v, true)))).join('');
+  if (generation !== accessGeneration) return;
+  pastList.innerHTML = pastCards;
   applyPastAbierto(readPastAbierto());
 }
 function readPastAbierto() {
@@ -734,14 +750,13 @@ function mergeViajes(pub, casa) {
   return mergeViajesFn(pub, casa);
 }
 async function loadViajesCasa() {
-  try {
-    const doc = await casaDoc('viajes_casa');
-    casaLoaded = !!(doc && doc.schema_version === 1);
-    return doc;
-  } catch {
-    casaLoaded = false;
-    return null;
-  }
+  const generation = accessGeneration;
+  const token = await viajeCasaToken(window, location, authService);
+  if (!token || generation !== accessGeneration) return null;
+  const doc = await readTravelDoc({ doc: CASA_TRAVEL_DOC, project: fsProject, token });
+  if (generation !== accessGeneration) return null;
+  casaLoaded = doc?.schema_version === 1 && Array.isArray(doc.viajes);
+  return casaLoaded ? doc : null;
 }
 function syncAdminButton() {
   casaAdmin = !!(casaLoaded || claimsCasa || parentOk());
@@ -910,18 +925,16 @@ function renderMonths() {
 
 let fsApi = null, db = null, fsProject = 'tablongo';
 function parentEmail() {
-  if (!embedded) return '';
-  try { return String(window.parent.__casaAuth?.email?.() || '').toLowerCase(); } catch { return ''; }
+  return parentCasa(window, location)?.email ?? '';
 }
 async function parentIdToken() {
-  if (!embedded) return null;
-  try { return await window.parent.__casaAuth?.idToken?.() || null; } catch { return null; }
+  try { return await parentCasa(window, location)?.idToken() || null; } catch { return null; }
 }
-function parentOk() { if (!embedded) return false; try { return !!window.parent.__casaAuth?.ok?.(); } catch { return false; } }
+function parentOk() { return !!parentCasa(window, location); }
 async function casaDoc(id) {
-  if (fsApi && db) {
+  if (fsApi && db && !parentOk()) {
     try {
-      const snap = await fsApi.getDoc(fsApi.doc(db, 'casa_json', id));
+      const snap = await fsApi.getDocFromServer(fsApi.doc(db, 'casa_json', id));
       if (!snap.exists()) throw new Error('missing');
       const body = snap.data().body;
       if (typeof body !== 'string') throw new Error('body');
@@ -946,7 +959,7 @@ async function startApp() {
   const casaData = await loadViajesCasa();
   if (generation !== accessGeneration) return;
   data = mergeViajes(payload, casaData);
-  syncLisboaLink(payload);
+  guides = guideLinks(payload, casaData);
   syncAdminButton();
   quienFiltro = readQuienFiltro();
   syncQuienFiltro();
@@ -969,20 +982,17 @@ const signIn = document.querySelector('#google-sign-in');
 const signOut = document.querySelector('#google-sign-out');
 const setStatus = text => { status.textContent = text; gateStatus.textContent = text; };
 let accessGeneration = 0;
-function syncLisboaLink(shared) {
-  lisboaSource = identifyLisboaTrip(shared).source ?? null;
-  const href = data?.viajes.includes(lisboaSource) ? lisboaCardHref(lisboaSource, lisboaSource) : null;
-  const link = document.querySelector('#lisboa-link');
-  if (href) link.href = href;
-  else link.removeAttribute('href');
-  document.querySelector('#lisboa-access').hidden = !href;
-}
 const showGate = () => {
   accessGeneration++;
   document.body.classList.remove('in-session');
   document.querySelector('#gate').hidden = false;
   document.querySelector('#app').hidden = true;
-  syncLisboaLink(null);
+  guides.clear();
+  data = null;
+  closeDrawer();
+  for (const id of ['#clocks', '#days', '#month-view', '#month-day-list', '#trip-quien', '#trip-list', '#past-list']) {
+    document.querySelector(id)?.replaceChildren();
+  }
   started = false;
   casaAdmin = false;
   casaLoaded = false;
@@ -998,8 +1008,7 @@ const failLoad = () => {
 };
 const VIAJES_CASA_FN = 'https://europe-west1-tablongo.cloudfunctions.net/manageViajesCasa';
 async function bearerToken() {
-  if (authService?.currentUser) return authService.currentUser.getIdToken(true);
-  return parentIdToken();
+  return viajeCasaToken(window, location, authService);
 }
 async function callManageViajesCasa(body) {
   const token = await bearerToken();
@@ -1020,7 +1029,7 @@ async function reloadViajes() {
   const casaData = await loadViajesCasa();
   if (generation !== accessGeneration) return;
   data = mergeViajes(payload, casaData);
-  syncLisboaLink(payload);
+  guides = guideLinks(payload, casaData);
   syncAdminButton();
   syncQuienFiltro();
   renderMonths();
@@ -1085,21 +1094,21 @@ async function setupGoogle() {
     const provider = new auth.GoogleAuthProvider();
     provider.setCustomParameters({prompt: 'select_account'});
     const viajesAllowed = async () => {
-      try { await firestore.getDoc(firestore.doc(db, 'casa_json', 'viajes')); return true; } catch { return false; }
+      try { await firestore.getDocFromServer(firestore.doc(db, 'casa_json', 'viajes')); return true; } catch { return false; }
     };
     const enter = async user => {
       setStatus('Comprobando el acceso a Viajes…');
-      if (!(await viajesAllowed())) {
+      const allowed = await viajesAllowed();
+      if (user !== service.currentUser) return;
+      if (!allowed) {
         auth.signOut(service);
         setStatus('Cuenta no autorizada');
         showGate();
         return;
       }
-      try {
-        const tokenResult = await user.getIdTokenResult(true);
-        claimsCasa = tokenResult.claims.casa === true;
-      } catch { claimsCasa = false; }
+      const casaToken = await claimedCasaToken(user);
       if (user !== service.currentUser) return;
+      claimsCasa = !!casaToken;
       setStatus(user.displayName || user.email);
       signIn.hidden = true;
       signOut.hidden = embedded;
@@ -1125,8 +1134,9 @@ async function setupGoogle() {
       standalone: document.querySelector('#google-standalone')
     });
     auth.onAuthStateChanged(service, user => {
+      if (started) showGate();
+      if (enterFromParent()) return;
       if (!user) {
-        if (enterFromParent()) return;
         setStatus('Sin sesión');
         showGate();
         return;

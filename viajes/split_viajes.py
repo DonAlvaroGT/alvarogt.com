@@ -55,23 +55,30 @@ def _merge_quien(a: object, b: object) -> dict:
     return {"order": order, "color": color, "dot": dot}
 
 
+def reject_collisions(viajes: list) -> None:
+    seen: set[str] = set()
+    for viaje in viajes:
+        trip_id = viaje.get("id") if isinstance(viaje, dict) else None
+        if not isinstance(trip_id, str) or not trip_id:
+            continue
+        if trip_id in seen:
+            raise ValueError("Id de viaje duplicado: corrige las fuentes antes de separar")
+        seen.add(trip_id)
+
+
 def combine_docs(pub: dict, casa: dict | None) -> dict:
     """Junta público + casa. Los del doc de casa salen con privado true."""
     combined = deepcopy(pub)
     viajes = list(combined.get("viajes") or [])
-    by_id = {v.get("id"): i for i, v in enumerate(viajes) if isinstance(v, dict) and v.get("id")}
     extra = casa or {}
-    for v in extra.get("viajes") or []:
+    private_trips = extra.get("viajes") or []
+    reject_collisions(viajes + list(private_trips))
+    for v in private_trips:
         if not isinstance(v, dict) or not v.get("id"):
             continue
         trip = deepcopy(v)
         trip["privado"] = True
-        idx = by_id.get(trip["id"])
-        if idx is None:
-            by_id[trip["id"]] = len(viajes)
-            viajes.append(trip)
-        else:
-            viajes[idx] = trip
+        viajes.append(trip)
     combined["viajes"] = viajes
     combined["quien"] = _merge_quien(pub.get("quien"), extra.get("quien"))
     return combined
@@ -80,6 +87,7 @@ def combine_docs(pub: dict, casa: dict | None) -> dict:
 def split_doc(doc: dict) -> tuple[dict, dict]:
     src = deepcopy(doc)
     viajes = [v for v in (src.get("viajes") or []) if isinstance(v, dict)]
+    reject_collisions(viajes)
     pub_trips = [v for v in viajes if not es_privado(v)]
     casa_trips = [v for v in viajes if es_privado(v)]
     pub_names = {str(v["quien"]) for v in pub_trips if v.get("quien")}

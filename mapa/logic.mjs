@@ -15,24 +15,7 @@ export function ymdMadrid(date = new Date()) {
   }).format(date);
 }
 
-export function esPrivado(v) {
-  return !!(v && (v.privado === true || v.visible === 'casa' || v.visible === 'privado'));
-}
-
-export function mergeViajes(pub, casa) {
-  const pubTrips = ((pub && pub.viajes) || []).filter((v) => v && v.id);
-  if (!casa || casa.schema_version !== 1 || !Array.isArray(casa.viajes)) {
-    return Object.assign({}, pub || {}, { viajes: pubTrips.filter((v) => !esPrivado(v)) });
-  }
-  const seen = new Set();
-  const viajes = [];
-  for (const v of pubTrips.concat(casa.viajes)) {
-    if (!v || !v.id || seen.has(v.id)) continue;
-    seen.add(v.id);
-    viajes.push(v);
-  }
-  return Object.assign({}, pub, { viajes });
-}
+export { esPrivado, mergeViajes } from '../viajes/logic.mjs?v=20261221';
 
 function num(x) {
   const n = Number(x);

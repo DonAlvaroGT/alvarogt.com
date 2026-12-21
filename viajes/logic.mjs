@@ -41,10 +41,11 @@ export function mergeViajes(pub, casa) {
   if (!casa || casa.schema_version !== 1 || !Array.isArray(casa.viajes)) {
     return Object.assign({}, pub, { viajes: pubTrips.filter((v) => !esPrivado(v)) });
   }
+  const sharedIds = new Set(pubTrips.map(v => v.id));
   const seen = new Set();
   const viajes = [];
-  for (const v of pubTrips.concat(casa.viajes)) {
-    if (!v || !v.id || seen.has(v.id)) continue;
+  for (const v of pubTrips.filter((v) => !esPrivado(v)).concat(casa.viajes.filter(esPrivado))) {
+    if (!v || !v.id || seen.has(v.id) || (esPrivado(v) && sharedIds.has(v.id))) continue;
     seen.add(v.id);
     viajes.push(v);
   }
