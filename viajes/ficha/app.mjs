@@ -1,8 +1,8 @@
-import { mapsHref, resolveTrip, routeTrip, selectDay } from './logic.mjs?v=20261221d';
+import { mapsHref, resolveTrip, routeTrip, selectDay } from './logic.mjs?v=20261221e';
 import { madridDifference, sortSchedule } from './clock.mjs?v=20261221';
 import { claimedCasaToken, parentCasa, readTravelDoc } from '../access.mjs?v=20261221';
 import { createViajesGoogle } from '../google-access.mjs?v=20261220e';
-import { applyHeroTheme, mountShell } from './shell.mjs?v=20261221d';
+import { applyHeroTheme, mountShell } from './shell.mjs?v=20261221e';
 
 mountShell();
 const $ = selector => document.querySelector(selector);

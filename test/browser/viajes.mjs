@@ -39,6 +39,60 @@ const cors = { 'access-control-allow-origin': origin, 'access-control-allow-head
 const matchText = (root, locator, value) => root.locator(locator).filter({ hasText: value }).waitFor({ state: 'visible', timeout: 5000 });
 let browser;
 
+async function assertLisboaBanner(page, t) {
+  const hero = page.locator('.hero[data-theme="lisboa"]');
+  assert.equal(await hero.count(), 1);
+  const azulejo = hero.locator('svg.azulejo');
+  const tram = hero.getByRole('img', { name: 'Tranvía 28' });
+  assert.equal(await azulejo.getAttribute('aria-hidden'), 'true');
+  assert.equal(await azulejo.locator('pattern').count(), 1);
+  assert.equal(await tram.count(), 1);
+  assert.equal(await tram.getAttribute('focusable'), 'false');
+  assert.equal(await tram.locator('text').textContent(), '28');
+  for (const width of [320, 393]) {
+    await page.setViewportSize({ width, height: 900 });
+    const layout = await hero.evaluate(node => {
+      const box = selector => node.querySelector(selector).getBoundingClientRect();
+      const heroBox = node.getBoundingClientRect(), copy = box('.hero-copy'), art = box('.tram'), tile = box('.azulejo');
+      return {
+        fits: document.documentElement.scrollWidth <= innerWidth &&
+          node.querySelector('.hero-copy').scrollWidth <= Math.ceil(copy.width) &&
+          copy.right < art.left && art.width > 0 && art.height > 0 &&
+          art.right <= heroBox.right && art.bottom <= heroBox.bottom,
+        covers: tile.width === heroBox.width && tile.height === heroBox.height,
+        base: getComputedStyle(node).backgroundColor,
+        chip: getComputedStyle(node.querySelector('.chips li')).backgroundColor
+      };
+    });
+    assert.ok(layout.fits, `${width} px: tranvía y texto no se pisan ni desbordan`);
+    assert.ok(layout.covers, `${width} px: los azulejos cubren la cabecera`);
+    assert.equal(layout.base, 'rgb(23, 63, 112)');
+    assert.equal(layout.chip, 'rgb(255, 206, 67)');
+    t.diagnostic(`Lisboa · ${width} px · azulejos y tranvía visibles, sin solape ni desbordamiento`);
+  }
+}
+
+function fichaRequests(page) {
+  const requests = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.origin === origin && url.pathname.startsWith(generic)) requests.push(url);
+  });
+  return requests;
+}
+
+function assertFreshAssets(requests, assets) {
+  for (const asset of assets) {
+    const urls = requests.filter(url => url.pathname === `${generic}${asset}`);
+    assert.ok(urls.length, `Se pidió ${asset}`);
+    for (const url of urls) {
+      const version = url.searchParams.get('v');
+      assert.match(version ?? '', /^\d{8}[a-z]+$/u, `Versión explícita: ${asset}`);
+      assert.notEqual(version, '20261221d', `No se reutiliza la versión servida anterior: ${asset}`);
+    }
+  }
+}
+
 before(async () => {
   browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome',
     args: ['--disable-background-networking', '--disable-quic', '--proxy-server=http://127.0.0.1:9',
@@ -230,8 +284,11 @@ test('móvil: denegación y documento ausente usan el mismo estado neutro', asyn
 
 test('móvil: Lisboa conserva su URL, fecha y tipos legacy; no permite cambiar de id', async t => {
   const { page, calls } = await mobile(t);
+  const requests = fichaRequests(page);
   await page.goto(`${origin}${legacy}?fecha=${next}`);
   await matchText(page, '.day-content', 'Puente de prueba');
+  await assertLisboaBanner(page, t);
+  assertFreshAssets(requests, ['ficha.css', 'app.mjs', 'logic.mjs', 'shell.mjs']);
   assert.match(await page.locator('.today-date').innerText(), /Belém/);
   assert.equal(new URL(page.url()).pathname, legacy);
   assert.equal(await page.locator('.day-choice').nth(1).getAttribute('aria-pressed'), 'true');
@@ -268,6 +325,7 @@ test('móvil: claim Casa en página completa; cambiar selector por historial vue
 
 test('móvil: el resumen autenticado enlaza solo guías activas y no consulta Casa como Familia', async t => {
   const { page, calls } = await mobile(t);
+  const requests = fichaRequests(page);
   await page.goto(`${origin}/viajes/`);
   await page.locator('#app').waitFor({ state: 'visible', timeout: 5000 }).catch(async error => {
     throw new Error(`${await page.locator('#gate-status').innerText()} · ${JSON.stringify(await page.evaluate(() => window.mockFirestoreReads))}`, { cause: error });
@@ -277,6 +335,14 @@ test('móvil: el resumen autenticado enlaza solo guías activas y no consulta Ca
   assert.deepEqual(links, [`${generic}?viaje=lisboa`, `${generic}?viaje=papel`]);
   assert.ok((await page.evaluate(() => window.mockFirestoreReads)).every(path => path === 'casa_json/viajes'));
   assert.deepEqual(calls, []);
+  assertFreshAssets(requests, ['logic.mjs']);
+  requests.length = 0;
+  await page.locator(`a[href="${generic}?viaje=lisboa"]`).click();
+  await matchText(page, '.hero h1', 'Lisboa ficticia');
+  assert.equal(page.url(), guide('lisboa'));
+  await assertLisboaBanner(page, t);
+  assertFreshAssets(requests, ['ficha.css', 'app.mjs', 'logic.mjs', 'shell.mjs']);
+  assert.deepEqual(calls, ['viajes']);
 });
 
 test('móvil: el resumen de Casa no genera enlace para la ficha privada que colisiona', async t => {
