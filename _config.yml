@@ -30,6 +30,7 @@ exclude:
   - go/skinner_go.py
   - go/epaper_hoy.py
   - go/casa_put_json.py
+  - go/test_casa_put_json.py
   - go/test_comedor.mjs
   - go/test_fechas.mjs
   - go/test_epaper_hoy.py
