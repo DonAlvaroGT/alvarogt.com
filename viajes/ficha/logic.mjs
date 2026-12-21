@@ -11,7 +11,10 @@ const visits = new Map([['comida', 'Comida'], ['entrada', 'Entradas'], ['visita'
 // Registry of data-only presets. Unknown keys never become markup, URLs, CSS
 // selectors or imports. Only the historic Lisboa payload has a default.
 const themes = new Set(['oceano', 'india', 'lisboa']);
-const extras = new Map([['utiles', utilDetails]]);
+const extras = new Map([
+  ['utiles', ficha => utilDetails(ficha.util)],
+  ['natas', (_, id) => id === 'lisboa']
+]);
 const PROSE_LIMIT = 800;
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const list = (value, limit) => Array.isArray(value) ? value.slice(0, limit) : [];
@@ -30,7 +33,8 @@ function requestedDate(search) {
 
 // Defensa adicional, no sustituye la revisión de la ficha antes de subirla.
 const blocked = /(?:[\p{Sc}@<>]|\b(?:https?|ftps?|mailto|data|javascript|file|tel):|\/\/|[\p{L}\d-]+\.[\p{L}]{2,}|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:euros?|eur|usd|gbp|d[oó]lares?|libras?|precios?|importes?|costes?|localizador(?:es)?|compras?|confirmaci[oó]n|pnr|qr|cvc|iban|contraseñas?|modelos?|matr[ií]culas?|movilidad|pmr|sillas? de ruedas|discapacidad|andador(?:es)?|muletas|minusval[ií]a)\b|\d{6,}|\b\d+[,.]\d{2}\b)/u;
-const reference = /\b(?:referencia|ref\.?|c[oó]digo|id|n[uú]m(?:ero)?\.?|n[.o°]+)\s+(?:de\s+(?:la\s+)?)?reserva\b|\breservas?\s+(?:n[uú]m(?:ero)?\.?|n[.o°]+|c[oó]digo|ref(?:erencia)?\.?|id)(?=\s|:|\d|$)|\b(?:reservas?|referencia|ref\.?)\s*[:.#º°-]?\s*\d{3,}\b/u;
+const reference = /\b(?:referencia|ref\.?|c[oó]digo|id|n[uú]m(?:ero)?\.?|n[.o°]+)\s+(?:de\s+(?:la\s+)?)?reserva\b|\breservas?\s+(?:n[uú]m(?:ero)?\.?|c[oó]digo|ref(?:erencia)?\.?|id)(?=\s|:|\d|$)|\b(?:reservas?|referencia|ref\.?)\s*[:.#º°-]?\s*\d{3,}\b/u;
+const identity = /\b(?:dni|nie|nif|pasaportes?|documentos?\s+de\s+identidad|fecha\s+de\s+nacimiento)\b|\b(?:identidad|participantes?|viajeros?|pasajeros?|apellidos?|nombre\s+completo)\s*[:–-]/u;
 const labelledCode = /\b(?:[Rr]eservas?|RESERVAS?)\s*:?\s*[A-Z0-9]{5,8}\b/u;
 // Currency/amount words can also be attached directly to the figure.
 const moneyWords = 'euros?|eur|usd|gbp|d[oó]lares?|libras?|precios?|importes?|costes?|rupias?|inr|pagos?|cuesta|tarifas?';
@@ -57,7 +61,7 @@ function text(value, limit = 100, inDayProse = false) {
   const clean = value.normalize('NFKC').trim();
   if (!clean || clean.length > limit || !allowed.test(clean)) return null;
   const suspect = clean.toLocaleLowerCase('es');
-  if ([blocked, reference, amount].some(rule => rule.test(suspect)) || labelledCode.test(clean)) return null;
+  if ([blocked, reference, amount, identity].some(rule => rule.test(suspect)) || labelledCode.test(clean)) return null;
   const flights = new Map();
   for (const { 0: word, index } of clean.matchAll(/[\p{L}\p{M}\p{N}]+/gu)) {
     if (!flightCode.test(word)) continue;
@@ -347,7 +351,7 @@ function projectTrip({ source, inicio, fin, ficha, legacy }) {
   const enabled = {};
   for (const [key, project] of extras) {
     if ((object(ficha.extras) && Object.hasOwn(ficha.extras, key) && ficha.extras[key] === true) || (legacy && ficha.extras === undefined && key === 'utiles')) {
-      const value = project(ficha.util);
+      const value = project(ficha, source.id);
       if (value) enabled[key] = value;
     }
   }
