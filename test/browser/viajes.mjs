@@ -659,6 +659,21 @@ test('Viajes: tarjeta con guía pulsable, enlace por teclado, detalle y Edición
   await page.goto(`${origin}/viajes/?fecha=${date}`);
   const card = page.locator('article.trip').filter({ hasText: 'Visita de Casa ficticia' });
   const cta = card.getByRole('link', { name: 'Abrir guía →' });
+  const padding = { x: 10, y: 10 };
+  async function backToCard() {
+    await page.goBack();
+    await cta.waitFor();
+    // content-visibility difiere el pintado de la tarjeta y del enlace extendido.
+    await card.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await card.scrollIntoViewIfNeeded();
+    await card.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const point = await card.evaluate((node, { x, y }) => {
+      const { left, top } = node.getBoundingClientRect();
+      return { x: left + node.clientLeft + x, y: top + node.clientTop + y };
+    }, padding);
+    await page.waitForFunction(({ x, y, href }) => document.elementFromPoint(x, y)?.closest('a.guide-cta')?.href === href,
+      { ...point, href: guide('solo-casa') }, { timeout: 5000 });
+  }
   await cta.waitFor();
   assert.equal(await card.evaluate(node => getComputedStyle(node).borderInlineStartColor), 'rgb(173, 123, 39)');
   await card.getByRole('button', { name: 'Editar' }).click();
@@ -667,13 +682,15 @@ test('Viajes: tarjeta con guía pulsable, enlace por teclado, detalle y Edición
   await page.locator('#vf-close').click();
   await card.getByRole('link', { name: 'Abrir detalle →' }).click();
   await matchText(page, 'h1', 'Detalle ficticio');
-  await page.goBack();
+  await backToCard();
   await cta.focus();
   await page.keyboard.press('Enter');
+  await page.waitForURL(guide('solo-casa'));
   await matchText(page, '.hero h1', 'Visita de Casa ficticia');
   assert.equal(page.url(), guide('solo-casa'));
-  await page.goBack();
-  await card.click({ position: { x: 10, y: 10 } });
+  await backToCard();
+  await card.click({ position: padding });
+  await page.waitForURL(guide('solo-casa'));
   await matchText(page, '.hero h1', 'Visita de Casa ficticia');
   assert.equal(page.url(), guide('solo-casa'));
   assert.ok(calls.includes('viajes_casa'));
