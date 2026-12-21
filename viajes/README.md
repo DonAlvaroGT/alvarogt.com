@@ -76,7 +76,24 @@ Ir a día debajo del login: mueve Hoy y Mañana. Botón Hoy vuelve al día real.
 
 1. Confirma la audiencia fuera de Git. En un borrador privado local, reserva un ID único entre ámbitos y prepara solo campos confirmados. Al desactivar, usa `ficha.activa: false`; no borres la clave si hay datos legacy de Lisboa.
 2. Revisa el borrador con el lector `selectTrip` y comprueba el contenido visible, el selector, las horas, los límites y los campos descartados. En pruebas, usa **solo datos ficticios** y un HOME nuevo, sin credenciales ni red a servicios de datos. No ejecutes scripts de lectura, subida ni despliegue. Los tests del ejemplo proyectan cada campo; `npm run test:browser` usa Chrome (`CHROME_BIN`) y mocks exhaustivos, no Google ni Firestore reales. El workflow incluye también las tres suites Python.
-3. Cualquier futura actualización de datos requiere permiso expreso y separado de Álvaro, revisión privada de duplicados y de audiencia y comprobación de concurrencia sobre el destino exacto. Los scripts de subida no aplican una precondición al reemplazar `body`: no uses un ejemplo, una copia desfasada ni una ficha suelta. Este cambio de código no publica ni cambia datos o reglas vivas.
+3. La actualización real requiere un sí expreso y separado de Álvaro. Revisa la audiencia y los IDs duplicados en privado, mantén separados Familia y Casa y usa el [flujo con precondición](#actualización-con-precondición) en el documento exacto. No uses un ejemplo, una copia desfasada ni una ficha suelta.
+
+### Actualización con precondición
+
+1. Solo tras el sí de Álvaro y con la identidad autorizada, descarga el documento vigente desde la raíz del repo. Usa un directorio privado (`0700`, fuera del repo y sin enlaces simbólicos en la ruta). Ejemplo para Familia; para Casa usa `--name viajes/viajes_casa.json` y otro fichero privado. El fichero de salida queda en `0600`; `VERSION` guarda solo el `updateTime` del mismo documento. Si la lectura falla, para.
+
+   ```sh
+   VERSION=$(python3 go/casa_put_json.py --get --name viajes/viajes.json --out /ruta/privada/viajes.json)
+   ```
+
+2. Edita solo la ficha acordada en una copia del JSON descargado, conservando el resto del documento. Revisa la diferencia y prueba la ficha en privado. Conserva `VERSION` tal cual, sin redondear ni mezclarla con la del otro documento.
+3. Sube el JSON completo con su versión. Se reemplaza `body` entero, no se hace merge ni se crea un documento ausente. No omitas `--expected-update-time` en este flujo.
+
+   ```sh
+   python3 go/casa_put_json.py --name viajes/viajes.json --file /ruta/privada/viajes-editado.json --expected-update-time "$VERSION"
+   ```
+
+4. Si Firestore rechaza la precondición (`400`, `409` o `412`), para: relee en otro fichero privado con `--get`, compara los cambios y pide el sí de Álvaro antes de subir una propuesta revisada sobre esa base. Ante `404`, para y avisa; no crees el documento. No reintentes a ciegas ni quites la precondición. Si la subida funciona, relee el mismo documento en privado y comprueba que solo cambió la ficha. No guardes cuerpos ni credenciales en Git, CI o logs.
 
 ## Lisboa: contrato de Sincro (privado, esquema 1)
 
@@ -202,6 +219,5 @@ Este JSON es un cuerpo de prueba, no un sustituto del documento real. Fechas, no
 
 1. Prepara la ficha en el borrador privado, fuera del repositorio web (directorio `0700`, archivo `0600`). Sin el sí explícito de Álvaro para la subida no toques Firestore. No guardes datos reales, fuentes, tokens ni credenciales en Git, una PR, CI, archivos estáticos o logs.
 2. Prueba en privado con `selectTrip(cuerpo, "lisboa")`: carga el candidato en memoria y compara cada texto, fecha, hora y dirección con lo que se espera ver, no solo el número de elementos. Revisa también que nada privado haya quedado en campos que sí se leen. Corrige el borrador o consulta si falta un dato; no rellenes ni hagas pasar contenido sensible. En el repo, `npm test` comprueba el ejemplo de arriba con el mismo lector.
-3. Solo tras el sí, relee en privado el `body` vigente de `casa_json/viajes` con la identidad autorizada. Comprueba el esquema y el viaje único. En una copia privada del JSON canónico sustituye solo esa `ficha_lisboa`; compara el resto del JSON de forma estructural, incluidos los demás viajes, fechas y metadatos. Aborta si falta el documento, cambia la base o hay discrepancias. No uses el ejemplo ni copies o subas `viajes_casa`.
-4. Coordina que no haya otra escritura y reconfirma la versión vigente justo antes de ejecutar, desde la raíz del repo, `python3 go/casa_put_json.py --name viajes/viajes.json --file /ruta/privada/viajes.json`. `--name` apunta a `casa_json/viajes`; `--file` es la copia canónica completa, no la ficha suelta. El script reemplaza el campo `body` entero, no hace merge ni aplica una precondición de concurrencia. No ejecutes si no puedes descartar una edición concurrente.
-5. Relee el mismo documento en privado: verifica que el nuevo `body` coincide con el candidato y que solo cambió la ficha. Vuelve a pasar el lector y comprueba la ficha con acceso autorizado. Informa solo del resultado. Si la verificación falla, para y avisa; no reintentes ni reviertas a ciegas.
+3. Solo tras el sí, sigue el [flujo con precondición](#actualización-con-precondición) para `casa_json/viajes`. Comprueba el esquema y que el viaje sea único. En una copia privada del JSON canónico sustituye solo `ficha_lisboa`; compara el resto del JSON de forma estructural, incluidos los demás viajes, fechas y metadatos. No uses el ejemplo ni leas o subas `viajes_casa` para esta ficha.
+4. Tras releer el documento y comprobar que el nuevo `body` coincide con el candidato, vuelve a pasar el lector y comprueba la ficha con acceso autorizado. Informa solo del resultado. Si la verificación falla, para y avisa; no reintentes ni reviertas a ciegas.
