@@ -1,4 +1,19 @@
 // Only static, versioned markup. The renderer uses textContent for JSON.
+export function applyHeroTheme(hero, theme) {
+  if (theme) hero.dataset.theme = theme;
+  if (theme !== 'india') return;
+
+  const art = hero.ownerDocument.createElement('template');
+  art.innerHTML = `
+    <svg class="hero-art" viewBox="0 0 160 108" aria-hidden="true" focusable="false">
+      <circle cx="80" cy="42" r="26" fill="#edb16e"/>
+      <path d="M8 100V74Q8 58 30 48Q52 58 52 74V100M108 100V74Q108 58 130 48Q152 58 152 74V100" fill="#602e42" stroke="#edb16e" stroke-width="2"/>
+      <path d="M48 100V61Q48 40 80 25Q112 40 112 61V100Z" fill="#602e42" stroke="#edb16e" stroke-width="2"/>
+      <path d="M65 100V69Q65 58 80 49Q95 58 95 69V100M8 100H152M22 106H138" fill="none" stroke="#f7d8ac" stroke-width="2"/>
+    </svg>`;
+  hero.append(art.content.firstElementChild);
+}
+
 export function mountShell() {
   const shell = document.createElement('template');
   shell.innerHTML = `

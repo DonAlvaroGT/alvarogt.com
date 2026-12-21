@@ -10,7 +10,7 @@ const legacyKinds = new Map([['llegada', 'Llegada'], ['centro', 'Centro'], ['bel
 const visits = new Map([['comida', 'Comida'], ['entrada', 'Entradas'], ['visita', 'Visita'], ['traslado', 'Traslado']]);
 // Registry of data-only presets. Unknown keys never become markup, URLs, CSS
 // selectors or imports. Nothing is selected by default.
-const themes = new Map([['oceano', 'oceano']]);
+const themes = new Map([['oceano', 'oceano'], ['india', 'india']]);
 const extras = new Map([['utiles', utilDetails]]);
 const PROSE_LIMIT = 800;
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);

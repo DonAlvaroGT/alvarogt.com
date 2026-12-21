@@ -4,6 +4,7 @@ import test from 'node:test';
 import { claimedCasaToken, parentCasa, readTravelDoc, viajeCasaToken } from '../viajes/access.mjs';
 import { madridDifference, sortSchedule, timeZone } from '../viajes/ficha/clock.mjs';
 import { guideLinks, mapsHref, resolveTrip, routeTrip, selectDay, selectTrip } from '../viajes/ficha/logic.mjs';
+import { applyHeroTheme } from '../viajes/ficha/shell.mjs';
 
 const inicio = '2032-04-04', fin = '2032-04-06';
 const trip = (id, fields = {}) => ({ id, inicio, fin, ficha: { activa: true }, ...fields });
@@ -234,13 +235,35 @@ test('límites genéricos 800 y 400, sin truncar ni reintroducir datos protegido
   assert.equal(clean.manana, null);
 });
 
+test('el tema india es explícito y solo él añade el SVG decorativo estático', () => {
+  for (const [id, tema, expected] of [['papel', 'india', 'india'], ['india', undefined, null],
+    ['papel', 'oceano', 'oceano'], ['papel', 'India', null], ['papel', '<svg>', null]]) {
+    const data = selectTrip(doc(trip(id, { ficha: { activa: true, tema } })), id);
+    assert.equal(data.tema, expected);
+    const artwork = {};
+    const appended = [];
+    const hero = { dataset: {}, append: child => appended.push(child), ownerDocument: {
+      createElement(tag) {
+        assert.equal(tag, 'template');
+        return { content: { firstElementChild: artwork }, set innerHTML(svg) { artwork.svg = svg.trim(); } };
+      }
+    } };
+    applyHeroTheme(hero, data.tema);
+    assert.equal(hero.dataset.theme, expected ?? undefined);
+    assert.deepEqual(appended, expected === 'india' ? [artwork] : []);
+    if (expected !== 'india') { assert.equal(artwork.svg, undefined); continue; }
+    assert.match(artwork.svg, /^<svg [^>]+aria-hidden="true" focusable="false">[\s\S]+<\/svg>$/u);
+    assert.doesNotMatch(artwork.svg, /\b(?:href|src)\s*=|url\(|<(?:image|use|script|foreignObject)\b/iu);
+  }
+});
+
 test('el ejemplo ficticio del README conserva su proyección completa', () => {
   const readme = readFileSync(new URL('../viajes/README.md', import.meta.url), 'utf8');
   const example = JSON.parse(readme.match(/<!-- ficha-generica:inicio -->\n```json\n([\s\S]+?)\n```\n<!-- ficha-generica:fin -->/u)[1]);
   assert.deepEqual(selectTrip(example, 'ciudad-de-papel'), {
     inicio: '2032-04-04', fin: '2032-04-06', tz: 'Asia/Kolkata', legacy: false, titulo: 'Paseo de papel',
     destino: 'Ciudad de Papel', subtitulo: 'Una visita imaginaria', grupo: 'Grupo de ejemplo', personas: 3,
-    chips: ['Primavera'], tema: 'oceano', extras: { utiles: { diferencia: true, amanecer: null, atardecer: null, entradas: false } },
+    chips: ['Primavera'], tema: 'india', extras: { utiles: { diferencia: true, amanecer: null, atardecer: null, entradas: false } },
     dias: [{ fecha: '2032-04-04', tipo: 'Visita', plan: ['Paseo por la plaza.'],
       horarios: [{ actividad: 'Encuentro en el museo', hora: '09:30', zona: null }, { actividad: 'Llamar a casa', hora: '08:00', zona: 'hora de Madrid' }],
       tiempo: 'Cielo cubierto', lugar: [{ nombre: 'Museo de Papel', descripcion: 'Maquetas en el patio.', direccion: 'Calle de Papel 1' }], manana: 'Visita al jardín.' }],

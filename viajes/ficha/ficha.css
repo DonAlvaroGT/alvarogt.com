@@ -14,6 +14,8 @@ button:disabled{opacity:.62;cursor:default}
 .eyebrow{text-transform:uppercase;letter-spacing:.13em;font-weight:800;font-size:.73rem;margin:0}
 .hero{position:relative;isolation:isolate;overflow:hidden;border-radius:1rem;background:var(--blue);color:white;padding:clamp(1.05rem,4vw,2.1rem)}
 .hero[data-theme=oceano]{background:#134668;background:linear-gradient(120deg,#134668,#12615d)}
+.hero[data-theme="india"]{--gold:#f7d8ac;background:#3b1b2b;display:grid;grid-template-columns:minmax(0,1fr) clamp(4rem,24%,11rem);gap:clamp(.65rem,3vw,2rem);align-items:end}
+.hero[data-theme="india"] .hero-art{display:block;width:100%;height:auto;pointer-events:none}
 .hero-copy h1{margin:.15rem 0;letter-spacing:-.05em;line-height:1.05;font-size:clamp(2rem,7vw,4rem);overflow-wrap:anywhere}
 .destination,.subtitle{margin:.25rem 0;overflow-wrap:anywhere}
 .group{margin:.45rem 0 0;font-weight:650;overflow-wrap:anywhere}

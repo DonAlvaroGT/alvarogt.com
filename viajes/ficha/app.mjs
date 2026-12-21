@@ -1,8 +1,8 @@
-import { mapsHref, resolveTrip, routeTrip, selectDay } from './logic.mjs?v=20261221c';
+import { mapsHref, resolveTrip, routeTrip, selectDay } from './logic.mjs?v=20261221d';
 import { madridDifference, sortSchedule } from './clock.mjs?v=20261221';
 import { claimedCasaToken, parentCasa, readTravelDoc } from '../access.mjs?v=20261221';
 import { createViajesGoogle } from '../google-access.mjs?v=20261220e';
-import { mountShell } from './shell.mjs?v=20261221';
+import { applyHeroTheme, mountShell } from './shell.mjs?v=20261221d';
 
 mountShell();
 const $ = selector => document.querySelector(selector);
@@ -201,7 +201,7 @@ function render(data) {
     const node = view.querySelector(selector);
     if (value) { node.textContent = value; node.hidden = false; }
   }
-  if (data.tema) view.querySelector('.hero').dataset.theme = data.tema;
+  applyHeroTheme(view.querySelector('.hero'), data.tema);
   view.querySelector('.time-note').textContent = `Hora del viaje (${data.tz}), salvo indicación.`;
   const chips = view.querySelector('.chips');
   const [from, to] = [dateOf(data.inicio), dateOf(data.fin)];
