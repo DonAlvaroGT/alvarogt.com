@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex,nofollow">
   <title>G.O.</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32" type="image/x-icon">
-  <!-- go-build: 20261031a -->
+  <!-- go-build: 20261222a -->
   <style>
     :root {
       color-scheme: light;
@@ -131,12 +131,36 @@
     html.embedded .header-actions { margin-top: 14px; }
     html.embedded .header-actions .row:first-of-type { display: none; }
     #days[hidden], #recetario[hidden], #go-recetas[hidden] { display:none }
-    #recetario { max-width:44rem; margin:auto; padding:1rem; }
-    #recetario p { white-space:pre-line; line-height:1.6; }
-    #recetario form label { display:grid; margin:.8rem 0; gap:.25rem; }
-    #recetario textarea { min-height:7rem; font:inherit; }
-    #recetario select, #recetario input, #recetario button { min-height:44px; font:inherit; max-width:100%; }
-    #recetario a, .recetas-dia a { display:block; padding:.75rem 0; color:inherit; }
+    #recetario { display:grid; gap:.85rem; max-width:44rem; margin:auto; padding:1rem 0; overflow-wrap:anywhere; }
+    #recetario h2, #recetario h3, #recetario p { margin:0; }
+    #recetario h2 { color:var(--navy); font:400 clamp(1.7rem, 5vw, 2.4rem)/1.18 Georgia, serif; }
+    #recetario h3 { color:var(--navy); font-size:1.1rem; }
+    #recetario p { white-space:pre-line; line-height:1.45; color:var(--ink-soft); }
+    .estado-planes:empty { display:none; }
+    #recetario form label, .receta-campos label { display:grid; margin:.5rem 0; gap:.25rem; min-width:0; }
+    #recetario textarea { width:100%; min-height:7rem; resize:vertical; }
+    #recetario select, #recetario input:not([type=checkbox]), #recetario textarea, #recetario button,
+    .recetas-dia button {
+      min-height:44px; font:inherit; min-width:0; max-width:100%; padding:.5rem .75rem;
+      border:1px solid var(--line); border-radius:.65rem; background:var(--paper); color:var(--navy);
+    }
+    #recetario button, .recetas-dia button { cursor:pointer; font-weight:600; }
+    #recetario button:disabled { opacity:.65; cursor:default; }
+    #recetario button[aria-pressed=true] { background:var(--navy); color:var(--paper); border-color:var(--navy); }
+    #recetario a, .recetas-dia a { display:flex; align-items:center; min-height:44px; color:var(--navy); }
+    .recetas-dia a { overflow-wrap:anywhere; }
+    .receta-resultados a { padding:.55rem .75rem; background:var(--paper); border-radius:.65rem; border:1px solid var(--line); }
+    .receta-ficha, .receta-resultados, .receta-bloque { display:grid; gap:.65rem; min-width:0; }
+    .receta-ficha { gap:.9rem; }
+    .receta-foto { width:100%; aspect-ratio:16/9; object-fit:cover; border-radius:1rem; }
+    .receta-bloque { padding:clamp(.65rem, 3vw, 1.15rem); background:var(--paper); border:1px solid var(--line); border-radius:1rem; }
+    .receta-acciones, .receta-campos { display:flex; flex-wrap:wrap; align-items:flex-start; gap:.5rem; }
+    .receta-acciones > * { min-width:0; max-width:100%; }
+    .receta-campos label { flex:1 1 11rem; }
+    .receta-check { display:flex; gap:.65rem; align-items:center; min-height:44px; padding:.4rem .55rem; background:var(--sky); border-radius:.55rem; cursor:pointer; }
+    .receta-check input { flex:none; width:1.15rem; height:1.15rem; margin:0; accent-color:var(--navy); }
+    .receta-check input:checked + span { text-decoration:line-through; color:var(--ink-soft); }
+    #go-recetas { min-height:44px; }
     @media print {
       #recetario, .recetas-dia, #go-recetas { display:none !important; }
       #gate, .header-actions, #go-share, footer, .kicker { display: none !important; }
@@ -187,7 +211,7 @@
   </div>
 <script src="/pie.js?v=20260930b"></script>
 <script type="module">
-  import { recetario } from './recetas.mjs?v=20261215';
+  import { recetario } from './recetas.mjs?v=20261222a';
   import { tripOn, tripLineText, tripSoon, tripSoonTitle } from './trip_line.mjs?v=20261215a';
   import { menuDelDia } from './comedor.mjs?v=20260929a';
   import { formatPublicado } from './stamp.mjs?v=20260929a';
@@ -262,7 +286,7 @@
   let recipeBucket=null;
   let localUser=null, sessionVersion=0;
   const recipes=recetario({token:()=>localUser ? localUser.getIdToken() : parentOk() ? parentIdToken() : null,
-    project:()=>fsProject,bucket:()=>recipeBucket,today:()=>todayYmd});
+    project:()=>fsProject,bucket:()=>recipeBucket,today:()=>ymdInZone(new Date(),zone)});
   function renderDays(){
     const vista=lastVista();
     markVista(vista);

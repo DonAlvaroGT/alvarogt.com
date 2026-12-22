@@ -17,6 +17,7 @@ import {
   brokenInternalLinks,
   PUBLISH_ALLOWLIST,
   staleCacheBusts,
+  cacheBustHits,
   brokenEsmImports,
 } from '../scripts/pages-guards.mjs';
 
@@ -107,6 +108,13 @@ test('?v=: detecta un v= anterior al commit del archivo', () => {
   const files = ['index.html'];
   const stale = staleCacheBusts(files, join(FIX, 'v-fail'), () => '20261101');
   assert.ok(stale.some((s) => s.v === '20200101'));
+});
+
+test('?v=: Go y sus unitarios consumen la misma versión explícita del recetario', () => {
+  const refs = ['go/index.html','go/test_recetas.mjs'].map(file =>
+    cacheBustHits(readFileSync(join(ROOT,file),'utf8')).filter(hit => hit.path === './recetas.mjs'));
+  assert.ok(refs.every(hits => hits.length === 1));
+  assert.equal(refs[0][0].raw,refs[1][0].raw);
 });
 
 test('import ESM internos de publicados existen', () => {

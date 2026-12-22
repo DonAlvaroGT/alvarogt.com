@@ -1,3 +1,5 @@
+import { addDaysYmd, prettyDate } from './fechas.mjs?v=20261031a';
+
 // Los identificadores son opacos. Los títulos nunca forman parte de la URL.
 const validId = id => /^[A-Za-z0-9_-]{1,128}$/.test(id);
 const recipeHash = id => '#recetas/' + id;
@@ -10,10 +12,46 @@ export function mostrarRecetario(active, route) {
   return active && (route === 'recetas' || route.startsWith('recetas/'));
 }
 
-export function buscarRecetas(recipes, query) {
-  const term = query.trim().toLocaleLowerCase('es');
-  return [...recipes].filter(([, recipe]) =>
-    !recipe.archived && recipe.title.toLocaleLowerCase('es').includes(term));
+const normalizar = text => (text || '').toLocaleLowerCase('es').normalize('NFD')
+  .replace(/n\u0303/g, 'ñ').replace(/\p{M}/gu, '');
+const filtros = new Map([
+  ['Freidora', /\bfreidoras?\b/u], ['Thermomix', /\bthermomix\b/u], ['Horno', /\bhornos?\b/u],
+  ['Pescado', /\bpescados?\b/u], ['Pollo', /\bpollos?\b/u], ['Verdura', /\bverduras?\b/u]
+]);
+const coincide = (recipe, filtro) => filtros.get(filtro)?.test(normalizar(
+  [recipe.title, recipe.ingredients, recipe.instructions].join('\n')));
+
+export function buscarRecetas(recipes, query, selected = []) {
+  const term = normalizar(query.trim()), chips = [...selected];
+  const titles = [], ingredients = [];
+  for (const entry of recipes) {
+    const [, recipe] = entry;
+    if (recipe.archived || !chips.every(filtro => coincide(recipe, filtro))) continue;
+    if (normalizar(recipe.title).includes(term)) titles.push(entry);
+    else if (normalizar(recipe.ingredients).includes(term)) ingredients.push(entry);
+  }
+  return titles.concat(ingredients);
+}
+
+export function filtrosRecetas(recipes) {
+  const available = [...recipes.values()].filter(recipe => !recipe.archived);
+  return [...filtros.keys()].filter(filtro => available.some(recipe => coincide(recipe, filtro)));
+}
+
+export const lineasReceta = text => text.split(/\r\n?|\n/u).map(line => line.trim()).filter(Boolean);
+
+export function textoReceta({title, ingredients, instructions}) {
+  return `${title}\n\nIngredientes\n${lineasReceta(ingredients).join('\n')}\n\nPreparación\n${lineasReceta(instructions).join('\n')}`;
+}
+
+export function resumenPlanificado(plans, id, today) {
+  let ultima = null, proxima = null;
+  for (const plan of plans.values()) {
+    if (plan.id !== id || !/^\d{4}-\d{2}-\d{2}$/.test(plan.date)) continue;
+    if (plan.date <= today && (!ultima || plan.date > ultima)) ultima = plan.date;
+    if (plan.date > today && (!proxima || plan.date < proxima)) proxima = plan.date;
+  }
+  return {ultima, proxima};
 }
 
 export function planificarFecha(date, id, slot) {
@@ -31,6 +69,112 @@ export function enlacesDelDia(plans, recipes, date) {
   return links;
 }
 
+function pantallaEncendida(action, vigente) {
+  const status = el('p', '');
+  status.setAttribute('role','status');
+  let desired = false, revision = 0, pending = false, lock = null;
+  const supported = typeof navigator.wakeLock?.request === 'function';
+  const button = action('Mantener pantalla encendida', () => {
+    if (!supported) { status.textContent = 'Este navegador no permite mantener la pantalla encendida.'; return; }
+    desired = !desired;
+    sync();
+  });
+  button.setAttribute('aria-pressed','false');
+  function sync() {
+    button.setAttribute('aria-pressed',String(desired));
+    const eligible = () => desired && vigente() && document.visibilityState === 'visible';
+    if (!eligible()) {
+      revision++;
+      status.textContent = desired ? 'En pausa hasta volver a la ficha.' : '';
+      if (lock) {
+        const previous = lock;
+        lock = null;
+        void previous.release().catch(() => {});
+      }
+      return;
+    }
+    // El sistema puede haber liberado el bloqueo sin haber despachado aún su evento.
+    if (lock?.released) lock = null;
+    if (pending || lock) return;
+    pending = true;
+    const attempt = revision;
+    status.textContent = 'Activando…';
+    void (async () => {
+      try {
+        const next = await navigator.wakeLock.request('screen');
+        if (attempt !== revision || !eligible()) { await next.release(); return; }
+        if (next.released) throw Error('bloqueo liberado');
+        lock = next;
+        status.textContent = 'Pantalla encendida mientras estés en esta ficha.';
+        next.addEventListener('release', () => {
+          if (lock !== next) return;
+          lock = null;
+          if (!eligible()) sync();
+          else status.textContent = 'Bloqueo en pausa. Vuelve a la ficha o desactívalo y actívalo de nuevo.';
+        }, {once:true});
+      } catch {
+        if (attempt === revision && eligible()) {
+          desired = false;
+          button.setAttribute('aria-pressed','false');
+          status.textContent = 'No se pudo mantener la pantalla encendida.';
+        }
+      } finally {
+        pending = false;
+        if (attempt !== revision && eligible()) sync();
+      }
+    })();
+  }
+  function reset() { desired = false; sync(); }
+  document.addEventListener('visibilitychange',sync);
+  window.addEventListener('pagehide',reset);
+  return {button, status, reset, dispose() {
+    reset();
+    document.removeEventListener('visibilitychange',sync);
+    window.removeEventListener('pagehide',reset);
+  }};
+}
+
+function copiarReceta(recipe, action, vigente) {
+  const box = el('div','');
+  const status = el('p','');
+  status.setAttribute('role','status');
+  const selection = el('textarea','');
+  selection.setAttribute('aria-label','Texto de la receta');
+  selection.readOnly = true;
+  selection.hidden = true;
+  let timer;
+  const button = action('Copiar receta', async () => {
+    const text = textoReceta(recipe);
+    button.disabled = true;
+    clearTimeout(timer);
+    status.textContent = '';
+    selection.hidden = true;
+    let copied = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch { /* Algunos navegadores requieren selección manual. */ }
+    if (!vigente()) return;
+    button.disabled = false;
+    if (!copied) {
+      selection.value = text;
+      selection.hidden = false;
+      selection.focus();
+      selection.select();
+      try { copied = document.execCommand('copy'); } catch { /* La selección sigue disponible. */ }
+      if (!copied) { status.textContent = 'Copia el texto seleccionado.'; return; }
+      selection.hidden = true;
+      button.focus();
+    }
+    status.textContent = 'Copiada';
+    timer = setTimeout(() => { status.textContent = ''; },2000);
+  });
+  box.append(button, status, selection);
+  return {box, dispose:() => clearTimeout(timer)};
+}
+
 export function recetario({token, project, bucket, today}) {
   const panel = document.querySelector('#recetario');
   const button = document.querySelector('#go-recetas');
@@ -38,6 +182,13 @@ export function recetario({token, project, bucket, today}) {
   let generation = 0, active = false, recipes = new Map(), plans = new Map();
   let loaded = false, failed = false, planState = 'loading';
   const action = (text, click) => Object.assign(el('button', text), {type:'button', onclick:click});
+  let recipeView = null, checkedRoute, checked = new Set();
+  function group(className, ...children) {
+    const box = el('div','');
+    box.className = className;
+    box.append(...children);
+    return box;
+  }
 
   async function request(path, options = {}) {
     const epoch = generation;
@@ -86,7 +237,7 @@ export function recetario({token, project, bucket, today}) {
             await request('go_recipe_plans/' + encodeURIComponent(key), {method:'DELETE'});
             if (epoch !== generation) return;
             plans.delete(key);
-            renderDays();
+            refreshPlans();
           } catch {
             remove.disabled = false;
             remove.textContent = 'Reintentar quitar';
@@ -110,8 +261,7 @@ export function recetario({token, project, bucket, today}) {
     renderDays();
     const notice = panel.querySelector('.estado-planes');
     if (notice) notice.replaceChildren(...(planState === 'error' ? [planWarning()] : []));
-    const add = panel.querySelector('[data-add-plan]');
-    if (add) add.disabled = planState !== 'ready';
+    recipeView?.refresh();
   }
 
   async function loadPlans(epoch) {
@@ -179,9 +329,12 @@ export function recetario({token, project, bucket, today}) {
         values[key] = {stringValue:value};
       }
       if (!recipe) values.photoCount = {integerValue:'0'};
+      const route = location.hash;
       submit.disabled = true;
       try {
-        if (await saveRecipe(id, values, recipe)) location.hash = recipeHash(id);
+        if (await saveRecipe(id, values, recipe) && form.isConnected && location.hash === route) {
+          location.hash = recipeHash(id);
+        }
       } catch { status.textContent = 'No se pudo guardar. Comprueba los permisos o vuelve a abrir la ficha.'; }
       finally { submit.disabled = false; }
     };
@@ -208,11 +361,36 @@ export function recetario({token, project, bucket, today}) {
     } catch { /* La receta se puede cocinar sin foto. */ }
   }
 
+  function checkList(title, key, text, checks) {
+    const section = el('section','');
+    section.className = 'receta-bloque';
+    const heading = el('h3',title);
+    heading.id = 'receta-' + key;
+    section.setAttribute('aria-labelledby',heading.id);
+    section.append(heading);
+    for (const [index,line] of lineasReceta(text).entries()) {
+      const id = key + '-' + index;
+      const label = el('label','');
+      label.className = 'receta-check';
+      const input = el('input','');
+      input.type = 'checkbox';
+      input.checked = checks.has(id);
+      input.onchange = () => input.checked ? checks.add(id) : checks.delete(id);
+      label.append(input, el('span',line));
+      section.append(label);
+    }
+    return section;
+  }
+
   function render() {
+    recipeView?.dispose();
+    recipeView = null;
     photoRequest?.abort();
     if (photoUrl) URL.revokeObjectURL(photoUrl);
     photoUrl = null;
     const route = location.hash.slice(1);
+    if (!active || checkedRoute !== route) checked = new Set();
+    checkedRoute = route;
     panel.replaceChildren();
     panel.hidden = !mostrarRecetario(active,route);
     days.hidden = !panel.hidden;
@@ -224,19 +402,34 @@ export function recetario({token, project, bucket, today}) {
     if (!loaded) {
       panel.append(el('p', failed ? 'Recetario no disponible para esta sesión.' : 'Cargando recetas…'));
     } else if (route === 'recetas') {
-      panel.append(action('Nueva receta', () => { location.hash = 'recetas/!nueva'; }));
+      const create = action('Nueva receta', () => { location.hash = 'recetas/!nueva'; });
       const input = el('input','');
       input.type = 'search';
       input.placeholder = 'Buscar receta';
       input.setAttribute('aria-label','Buscar receta');
-      const results = el('div','');
+      const results = group('receta-resultados');
+      const selected = new Set();
       const search = () => {
         results.replaceChildren();
-        for (const [id] of buscarRecetas(recipes,input.value)) results.append(link(id));
+        for (const [id] of buscarRecetas(recipes,input.value,selected)) results.append(link(id));
         if (!results.childElementCount) results.append(el('p','Sin resultados'));
       };
+      const chips = group('receta-acciones');
+      chips.setAttribute('role','group');
+      chips.setAttribute('aria-label','Filtros de recetas');
+      for (const name of filtrosRecetas(recipes)) {
+        const chip = action(name, () => {
+          if (!selected.delete(name)) selected.add(name);
+          chip.setAttribute('aria-pressed',String(selected.has(name)));
+          search();
+        });
+        chip.setAttribute('aria-pressed','false');
+        chips.append(chip);
+      }
       input.oninput = search;
-      panel.append(el('h2','Recetas'), input, results);
+      panel.append(el('h2','Recetas'), create, input);
+      if (chips.childElementCount) panel.append(chips);
+      panel.append(results);
       search();
     } else {
       const [id, mode] = route.slice(8).split('/');
@@ -251,58 +444,116 @@ export function recetario({token, project, bucket, today}) {
         panel.append(el('h2','Editar receta'));
         editor(id, recipe);
       } else if (recipe) {
-        panel.append(el('h2',recipe.title), el('h3','Ingredientes'), el('p',recipe.ingredients),
-          el('h3','Preparación'), el('p',recipe.instructions));
+        const detail = group('receta-ficha');
+        panel.append(detail);
+        const epoch = generation;
+        const vigente = () => active && epoch === generation && route === location.hash.slice(1) && detail.isConnected;
+        // Casa conserva el iframe al cambiar de pestaña; eso no dispara visibilitychange.
+        const frame = window.frameElement;
+        const casaFrame = frame?.matches('iframe[data-casa-view="go"]');
+        const fueraDeVista = () => casaFrame && (frame.hasAttribute('inert') || frame.closest('[hidden]'));
         if (recipe.hasPhoto) {
           const image = document.createElement('img');
+          image.className = 'receta-foto';
           image.hidden = true;
           image.alt = '';
           image.decoding = 'async';
-          image.style.maxWidth = '100%';
-          panel.querySelector('h2').after(image);
+          detail.append(image);
           void showPhoto(id,image);
         }
-        if (recipe.archived) { panel.append(el('p','Receta archivada')); return; }
-        panel.append(action('Editar receta', () => { location.hash = recipeHash(id) + '/editar'; }));
+        const screen = pantallaEncendida(action,() => vigente() && !fueraDeVista());
+        const copy = copiarReceta(recipe,action,vigente);
+        const summary = el('p','');
+        summary.className = 'receta-resumen';
+        summary.setAttribute('role','status');
+        const checks = checked;
+        const uncheck = () => {
+          checks.clear();
+          detail.querySelectorAll('.receta-check input').forEach(input => { input.checked = false; });
+        };
+        const observer = casaFrame ? new MutationObserver(() => {
+          if (fueraDeVista()) { screen.reset(); uncheck(); }
+        }) : null;
+        if (observer) {
+          observer.observe(frame,{attributes:true,attributeFilter:['inert','hidden']});
+          for (let node = frame.parentElement; node; node = node.parentElement) {
+            observer.observe(node,{attributes:true,attributeFilter:['hidden']});
+          }
+        }
+        let add, saving = false;
+        recipeView = {
+          dispose() { observer?.disconnect(); screen.dispose(); copy.dispose(); },
+          refresh() {
+            if (add) add.disabled = saving || planState !== 'ready';
+            if (planState !== 'ready') {
+              summary.textContent = planState === 'loading' ? 'Cargando planificación…' : '';
+              return;
+            }
+            const now = today();
+            const {ultima,proxima} = resumenPlanificado(plans,id,now);
+            const show = date => prettyDate(date,false) + ' de ' + date.slice(0,4);
+            const text = [];
+            if (ultima) text.push('Última vez planificada: ' + (ultima === now ? 'Hoy' : show(ultima)));
+            if (proxima) text.push('Próxima: ' + show(proxima));
+            summary.textContent = text.join('\n') || 'No se ha planificado todavía.';
+          }
+        };
+        detail.append(el('h2',recipe.title), summary,
+          group('receta-acciones', group('',screen.button, screen.status), copy.box),
+          checkList('Ingredientes','ingredientes',recipe.ingredients,checks),
+          checkList('Preparación','preparacion',recipe.instructions,checks),
+          action('Desmarcar todo',uncheck));
+        if (recipe.archived) {
+          detail.append(el('p','Receta archivada'));
+          recipeView.refresh();
+          return;
+        }
+        const edit = action('Editar receta', () => { location.hash = recipeHash(id) + '/editar'; });
         const archive = action('Archivar receta', async () => {
           if (!window.confirm('¿Archivar esta receta? Seguirá disponible en las fechas ya planificadas.')) return;
           archive.disabled = true;
           try {
-            if (await saveRecipe(id, {archived:{booleanValue:true}}, recipe)) render();
+            if (await saveRecipe(id, {archived:{booleanValue:true}}, recipe) && vigente()) render();
           } catch { archive.textContent = 'Reintentar archivar'; archive.disabled = false; }
         });
-        panel.append(archive);
-        const label = el('label','Fecha ');
+        const planBox = el('section','');
+        planBox.className = 'receta-bloque';
+        const label = el('label','Fecha');
         const date = el('input','');
         date.type = 'date';
         date.value = today();
         label.append(date);
-        const slotLabel = el('label','Turno ');
+        const shortcuts = group('receta-acciones', ...['Hoy','Mañana','Pasado'].map((name, offset) =>
+          action(name, () => { date.value = addDaysYmd(today(),offset) || ''; })));
+        shortcuts.setAttribute('role','group');
+        shortcuts.setAttribute('aria-label','Fechas rápidas');
+        const slotLabel = el('label','Turno');
         const slot = el('select','');
         for (const [value, name] of Object.entries(slots)) slot.append(new Option(name, value));
         slotLabel.append(slot);
-        const add = el('button','Añadir a una fecha');
-        add.dataset.addPlan = '';
-        add.disabled = planState !== 'ready';
         const status = el('p','');
         status.setAttribute('role','status');
-        add.onclick = async () => {
-          const selected = date.value, epoch = generation;
+        add = action('Añadir a una fecha', async () => {
+          const selected = date.value;
           const assignment = planificarFecha(selected,id,slot.value);
           if (!assignment) { status.textContent = 'Elige una fecha.'; return; }
-          add.disabled = true;
+          add.disabled = saving = true;
           try {
             const {key,plan} = assignment;
             await request('go_recipe_plans/' + key, {method:'PATCH',
               body:JSON.stringify({fields:{date:{stringValue:selected},recipeId:{stringValue:id},slot:{stringValue:plan.slot}}})});
             if (epoch !== generation) return;
             plans.set(key,plan);
-            renderDays();
             status.textContent = 'Añadida al ' + selected + '.';
           } catch { status.textContent = 'No se pudo guardar la receta.'; }
-          finally { add.disabled = false; }
-        };
-        panel.append(label, slotLabel, add, status);
+          finally {
+            saving = false;
+            if (epoch === generation) refreshPlans();
+          }
+        });
+        planBox.append(el('h3','Planificar'), shortcuts, group('receta-campos',label,slotLabel), add, status);
+        detail.append(planBox,group('receta-acciones',edit,archive));
+        recipeView.refresh();
       } else panel.append(el('p','Receta no disponible.'));
     }
   }

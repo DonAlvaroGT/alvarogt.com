@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buscarRecetas, enlacesDelDia, mostrarRecetario, planificarFecha} from './recetas.mjs';
+import {buscarRecetas, enlacesDelDia, filtrosRecetas, lineasReceta, mostrarRecetario,
+  planificarFecha, resumenPlanificado, textoReceta} from './recetas.mjs?v=20261222a';
 
 const recipes = new Map([['demo',{title:'Sopa lunar'}],['old',{title:'Sopa antigua',archived:true}]]);
 const date = '2030-01-02';
@@ -8,6 +9,48 @@ const date = '2030-01-02';
 test('buscar por título omite recetas archivadas', () => {
   assert.deepEqual(buscarRecetas(recipes,' LUNAR ').map(([id]) => id), ['demo']);
   assert.equal(buscarRecetas(recipes,'antigua').length,0);
+});
+
+test('búsqueda sin tildes ni distinción de mayúsculas: título antes que ingredientes', () => {
+  const book = new Map([
+    ['ingrediente',{title:'Bocadillo',ingredients:'JAMÓN'}],
+    ['titulo',{title:'Jamón al horno',ingredients:'Pan'}],
+    ['pasos',{title:'Tosta',instructions:'Añadir jamón'}]
+  ]);
+  assert.deepEqual(buscarRecetas(book,'  Jamon  ').map(([id]) => id), ['titulo','ingrediente']);
+  assert.equal(buscarRecetas(book,'añadir').length,0);
+});
+
+test('chips combinables con el texto, sin falsos positivos por subcadenas', () => {
+  const book = new Map([
+    ['a',{title:'Pollo',ingredients:'verduras\nlimón',instructions:'Al horno'}],
+    ['b',{title:'Pescado',ingredients:'limón',instructions:'En freidora'}],
+    ['c',{title:'Thermomix',ingredients:'repollo',archived:true}],
+    ['d',{title:'Repollo',instructions:'Al horno'}]
+  ]);
+  assert.deepEqual(filtrosRecetas(book),['Freidora','Horno','Pescado','Pollo','Verdura']);
+  assert.deepEqual(buscarRecetas(book,'limon',new Set(['Horno','Verdura'])).map(([id]) => id),['a']);
+  assert.deepEqual(buscarRecetas(book,'',['Pollo']).map(([id]) => id),['a']);
+  assert.deepEqual(buscarRecetas(book,'pescado',['Verdura']),[]);
+});
+
+test('texto y listas usan las líneas no vacías, sin incluir campos de planificación', () => {
+  assert.deepEqual(lineasReceta(' Agua \r\n\t\r\n Sal\r Limón\n'),['Agua','Sal','Limón']);
+  assert.equal(textoReceta({title:'Sopa',ingredients:' Agua\n\nSal ',instructions:'\n Cocer ',id:'demo',hasPhoto:true}),
+    'Sopa\n\nIngredientes\nAgua\nSal\n\nPreparación\nCocer');
+});
+
+test('resumen: última hasta hoy, próxima más cercana, y recetas sin plan', () => {
+  const plans = new Map(Object.entries({
+    far:{date:'2030-01-30',id:'demo'}, future:{date:'2030-01-03',id:'demo',slot:'cena'},
+    today:{date,id:'demo'}, past:{date:'2030-01-01',id:'demo',slot:'comida'},
+    other:{date,id:'old'}, bad:{date:'',id:'demo'}
+  }));
+  assert.deepEqual(resumenPlanificado(plans,'demo',date),{ultima:date,proxima:'2030-01-03'});
+  plans.delete('today');
+  assert.deepEqual(resumenPlanificado(plans,'demo',date),{ultima:'2030-01-01',proxima:'2030-01-03'});
+  assert.deepEqual(resumenPlanificado(plans,'ausente',date),{ultima:null,proxima:null});
+  assert.deepEqual(resumenPlanificado(plans,'demo','2029-12-31'),{ultima:null,proxima:'2030-01-01'});
 });
 
 test('quitar comida conserva cena y las referencias antiguas del día', () => {
