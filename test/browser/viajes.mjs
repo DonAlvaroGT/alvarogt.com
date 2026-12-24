@@ -793,14 +793,9 @@ test('Viajes: tarjeta con guía pulsable, enlace por teclado, detalle y Edición
   const detail = card.getByRole('link', { name: 'Abrir detalle →' });
   // El cierre del editor puede dejar la tarjeta en la zona de pintado diferido.
   await detail.evaluate(link => link.scrollIntoView({ block: 'center', behavior: 'instant' }));
-  const handle = await detail.elementHandle({ timeout: 5000 });
-  const point = await page.waitForFunction(link => {
-    const { left, top, width, height } = link.getBoundingClientRect();
-    const x = left + width / 2, y = top + height / 2;
-    return link.contains(document.elementFromPoint(x, y)) && { x, y };
-  }, handle, { polling: 50, timeout: 5000 });
-  const { x, y } = await point.jsonValue();
-  await page.touchscreen.tap(x, y);
+  // Playwright vuelve a comprobar el enlace justo al pulsar; no reutiliza
+  // coordenadas que pueden moverse al reanudarse el pintado de la tarjeta.
+  await detail.click({ timeout: 5000 });
   await matchText(page, 'h1', 'Detalle ficticio');
   await backToCard();
   await cta.focus();
