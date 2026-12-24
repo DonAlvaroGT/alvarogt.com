@@ -60,6 +60,7 @@ h3{font-size:1.03rem;font-weight:750}
 .day-section li+li,.card li+li{margin-top:.3rem}
 .day-section{margin-top:.8rem}
 .day-section h3,.day-section p{margin:0 0 .2rem}
+.day-image{max-inline-size:100%;block-size:auto;border-radius:.65rem;vertical-align:middle}
 .day-weather,.share-status,.confirm-flight{color:var(--muted)}
 .day-weather{font-size:.9rem}
 .share-status:empty{margin:0}

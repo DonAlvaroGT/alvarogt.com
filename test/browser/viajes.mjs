@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { chromium, devices } from 'playwright-core';
+import { azul, amarillo, roto } from '../imagenes-viajes.fixture.mjs';
 
 // No dev server, real SDK, auth, data, browser profile or external network.
 // A closed proxy is a second barrier behind the catch-all route and denylist.
@@ -102,7 +103,7 @@ before(async () => {
 after(async () => { await browser?.close(); });
 
 async function mobile(t, { role = 'family', parent = false, parentTrip = 'solo-casa', parentSdk = false,
-  sharedDoc = shared, forecast, timezoneId = 'UTC', counter = null, counterReadError = null } = {}) {
+  sharedDoc = shared, casaDoc = casa, forecast, timezoneId = 'UTC', counter = null, counterReadError = null } = {}) {
   const context = await browser.newContext({ ...devices['Pixel 7'], serviceWorkers: 'block', timezoneId });
   t.after(() => context.close());
   // The runner blocks IP traffic. Mock the connection signal independently of the mocked SDK.
@@ -211,7 +212,7 @@ async function mobile(t, { role = 'family', parent = false, parentTrip = 'solo-c
       if (authorization === 'Bearer mock-denied' || (key === 'viajes_casa' && authorization !== 'Bearer mock-casa')) return json(route, 403, {});
       if (authorization === 'Bearer mock-missing-doc') return json(route, 404, {});
       if (!['Bearer mock-casa', 'Bearer mock-family'].includes(authorization)) return json(route, 401, {});
-      return json(route, 200, { fields: { body: { stringValue: JSON.stringify(key === 'viajes' ? sharedDoc : casa) } } });
+      return json(route, 200, { fields: { body: { stringValue: JSON.stringify(key === 'viajes' ? sharedDoc : casaDoc) } } });
     }
     unexpected.push(request.url());
     return route.abort('blockedbyclient');
@@ -308,6 +309,111 @@ test('móvil: relojes vivos, tiempo por día, vuelo programado y resumen por por
 
   assert.deepEqual(weatherCalls.map(u => [u.searchParams.get('latitude'), u.searchParams.get('timezone')]),
     [['3', 'Asia/Kolkata'], ['1', 'Asia/Kolkata']]);
+});
+
+function imageDocs() {
+  const sharedDoc = structuredClone(shared), casaDoc = structuredClone(casa);
+  const [family, , lisboa] = sharedDoc.viajes;
+  family.ficha.dias[0].imagen = azul;
+  family.ficha.dias[1].imagen = amarillo;
+  lisboa.ficha_lisboa.dias[0].imagen = roto;
+  lisboa.ficha_lisboa.dias[1].imagen = { ...azul, base64: 'https://example.test/no.jpg' };
+  casaDoc.viajes[0].ficha.dias[0].imagen = { ...amarillo, alt: 'Imagen ficticia de Casa' };
+  return { sharedDoc, casaDoc };
+}
+
+async function trackBlobs(page) {
+  await page.addInitScript(() => {
+    const create = URL.createObjectURL, revoke = URL.revokeObjectURL;
+    window.mockBlobs = { urls: [], revoked: [] };
+    URL.createObjectURL = blob => {
+      const url = create(blob);
+      window.mockBlobs.urls.push([url, blob.type]);
+      return url;
+    };
+    URL.revokeObjectURL = url => { window.mockBlobs.revoked.push(url); revoke(url); };
+  });
+}
+
+test('imágenes en móvil: solo con sesión, alt y tamaño responsive, cambia y revoca al navegar o salir', async t => {
+  const { page, calls } = await mobile(t, { role: 'guest', ...imageDocs() });
+  await trackBlobs(page);
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.goto(guide('papel'));
+  await matchText(page, '#status', 'Sin sesión');
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await page.evaluate(() => window.mockBlobs.urls), []);
+  await page.getByRole('button', { name: 'Continuar con Google' }).click();
+  const first = page.getByRole('img', { name: azul.alt });
+  await matchText(page, '.hero h1', 'Cabecera de papel');
+  await first.waitFor({ state: 'visible', timeout: 5000 });
+  const firstUrl = await first.getAttribute('src');
+  assert.match(firstUrl, /^blob:/u);
+  assert.deepEqual(await first.evaluate(img => ({ width: img.naturalWidth, height: img.naturalHeight,
+    fits: img.getBoundingClientRect().right <= img.closest('.day-section').getBoundingClientRect().right + 0.5 && document.documentElement.scrollWidth <= innerWidth
+  })), { width: 400, height: 16, fits: true });
+  await page.getByRole('button', { name: 'Siguiente' }).click();
+  const second = page.getByRole('img', { name: amarillo.alt });
+  await second.waitFor({ state: 'visible' });
+  assert.equal(await first.count(), 0);
+  const secondUrl = await second.getAttribute('src');
+  await page.goBack();
+  await first.waitFor({ state: 'visible' });
+  const currentUrl = await first.getAttribute('src');
+  await page.getByRole('button', { name: 'Salir' }).click();
+  await matchText(page, '#status', 'Sin sesión');
+  assert.equal(await first.count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.mockBlobs), {
+    urls: [firstUrl, secondUrl, currentUrl].map(url => [url, 'image/jpeg']), revoked: [firstUrl, secondUrl, currentUrl]
+  });
+  assert.deepEqual(calls, ['viajes']);
+});
+
+test('Lisboa histórica: muestra un JPEG válido y conserva el plan si falla otro o llegan referencias externas', async t => {
+  const options = imageDocs();
+  const { sharedDoc } = options;
+  const lisboa = sharedDoc.viajes.find(trip => trip.id === 'lisboa');
+  const third = '2032-04-06';
+  lisboa.fin = third;
+  lisboa.ficha_lisboa.dias.push({ fecha: third, tipo: 'vuelta', plan: 'Paseo de prueba', imagen: amarillo });
+  const { page, calls } = await mobile(t, options);
+  await trackBlobs(page);
+  await page.goto(`${origin}${legacy}?fecha=${date}`);
+  await matchText(page, '[data-field="imagen"] p', `Imagen no disponible. ${azul.alt}`);
+  assert.equal(await page.locator('[data-field="imagen"] img').count(), 0);
+  const blobs = await page.evaluate(() => window.mockBlobs);
+  assert.equal(blobs.urls.length, 1);
+  assert.deepEqual(blobs.revoked, [blobs.urls[0][0]]);
+  await page.getByRole('button', { name: 'Siguiente' }).click();
+  assert.equal(await page.locator('[data-field="imagen"]').count(), 0);
+  assert.equal(await page.getByText('Puente de prueba').isVisible(), true);
+  assert.deepEqual(await page.evaluate(() => window.mockBlobs), blobs);
+  await page.getByRole('button', { name: 'Siguiente' }).click();
+  await page.getByRole('img', { name: amarillo.alt }).waitFor({ state: 'visible' });
+  assert.deepEqual(calls, ['viajes']);
+});
+
+test('imágenes Casa: Familia no consulta Casa; el iframe autorizado limpia la imagen al perder sesión', async t => {
+  const family = await mobile(t, imageDocs());
+  await trackBlobs(family.page);
+  await family.page.goto(guide('solo-casa'));
+  await matchText(family.page, '#status', 'Guía no disponible.');
+  assert.deepEqual(family.calls, ['viajes']);
+  assert.deepEqual(await family.page.evaluate(() => window.mockBlobs.urls), []);
+
+  const { page, calls } = await mobile(t, { ...imageDocs(), role: 'guest', parent: true });
+  await trackBlobs(page);
+  await page.goto(`${origin}/casa/`);
+  const frame = page.frameLocator('iframe');
+  const image = frame.getByRole('img', { name: 'Imagen ficticia de Casa' });
+  await matchText(frame, '.hero h1', 'Visita de Casa ficticia');
+  await image.waitFor({ state: 'visible', timeout: 5000 });
+  const url = await image.getAttribute('src');
+  await page.evaluate(() => { window.casaOk = false; });
+  await matchText(frame, '#status', 'Sin sesión');
+  assert.equal(await image.count(), 0);
+  assert.deepEqual(await frame.locator('body').evaluate(() => window.mockBlobs.revoked), [url]);
+  assert.deepEqual(calls, ['viajes', 'viajes_casa']);
 });
 
 test('móvil: husos con la misma hora se condensan en un reloj', async t => {
@@ -683,7 +789,18 @@ test('Viajes: tarjeta con guía pulsable, enlace por teclado, detalle y Edición
   await matchText(page, '#viajes-drawer-title', 'Editar viaje de casa');
   assert.equal(new URL(page.url()).pathname, '/viajes/');
   await page.locator('#vf-close').click();
-  await card.getByRole('link', { name: 'Abrir detalle →' }).click();
+  await page.locator('#viajes-drawer-title').waitFor({ state: 'hidden', timeout: 5000 });
+  const detail = card.getByRole('link', { name: 'Abrir detalle →' });
+  // El cierre del editor puede dejar la tarjeta en la zona de pintado diferido.
+  await detail.evaluate(link => link.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  const handle = await detail.elementHandle({ timeout: 5000 });
+  const point = await page.waitForFunction(link => {
+    const { left, top, width, height } = link.getBoundingClientRect();
+    const x = left + width / 2, y = top + height / 2;
+    return link.contains(document.elementFromPoint(x, y)) && { x, y };
+  }, handle, { polling: 50, timeout: 5000 });
+  const { x, y } = await point.jsonValue();
+  await page.touchscreen.tap(x, y);
   await matchText(page, 'h1', 'Detalle ficticio');
   await backToCard();
   await cta.focus();
@@ -852,7 +969,7 @@ test('ciudades solo en tira multiciudad, con etiquetas seguras en ficha común y
     assert.equal(await picker.getByRole('button', { name: /Llegada · Villa de Papel/u }).count(), 1);
     assert.doesNotMatch(await picker.innerText(), /Descartada|QWERTY|@/u);
     for (const asset of ['app.mjs', 'logic.mjs', 'ficha.css']) {
-      assert.equal(requests.find(url => url.pathname === `${generic}${asset}`)?.searchParams.get('v'), '20261221j');
+      assert.equal(requests.find(url => url.pathname === `${generic}${asset}`)?.searchParams.get('v'), '20261224a');
     }
   }
   for (const [id, layout] of [['una-ciudad', 'strip'], ['cuadricula', 'grid']]) {
