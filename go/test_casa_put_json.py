@@ -116,6 +116,24 @@ class CasaPutJsonTests(unittest.TestCase):
         self.load_creds.assert_called_with(str(self.sa), scopes=cli.SCOPES)
         self.creds.refresh.assert_called_with(self.auth_request.return_value)
 
+    def test_limite_utf8_de_body_para_ambos_ambitos_antes_de_autenticar(self):
+        overhead = len('{"nota":""}')
+        for name in (FAMILIA, CASA):
+            with self.subTest(name=name):
+                chars, remainder = divmod(900 * 1024 - overhead, 2)
+                body = '{"nota":"' + 'é' * chars + 'x' * remainder + '"}'
+                self.assertEqual(len(body.encode("utf-8")), 900 * 1024)
+                self.source.write_text(body.replace('"}', 'x"}'), encoding="utf-8")
+                self.run_cli("--name", name, "--file", self.source, error="supera 900 KiB")
+                self.load_creds.assert_not_called()
+                self.urlopen.assert_not_called()
+                self.source.write_text(body, encoding="utf-8")
+                self.urlopen.side_effect = [self.response()]
+                self.run_cli("--name", name, "--file", self.source)
+                self.assertEqual(self.urlopen.call_count, 1)
+                self.load_creds.reset_mock()
+                self.urlopen.reset_mock()
+
     def test_precondicion_rechazada_no_crea_ni_reintenta(self):
         for status in (400, 409, 412, 404, 403, 500):
             with self.subTest(status=status):

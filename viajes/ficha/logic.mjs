@@ -115,6 +115,58 @@ function schedule(item, legacy, actividad = prose(item?.actividad)) {
   return hora ? { actividad, hora, zona: zona === 'madrid' ? 'hora de Madrid' : null } : null;
 }
 
+const MAX_IMAGE_BYTES = 96 * 1024;
+const MAX_IMAGE_SIDE = 1600;
+
+// Recorre las cabeceras, no decodifica píxeles. Limita la memoria antes de
+// entregar el JPEG al navegador, que valida la decodificación definitiva.
+function jpegSize(bytes) {
+  if (bytes.length < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8 ||
+      bytes.at(-2) !== 0xff || bytes.at(-1) !== 0xd9) return null;
+  const view = new DataView(bytes.buffer);
+  const end = bytes.length - 2;
+  let size;
+  for (let pos = 2; pos + 4 <= end;) {
+    if (bytes[pos++] !== 0xff) return null;
+    while (bytes[pos] === 0xff) pos++;
+    if (pos + 3 > end) return null;
+    const marker = bytes[pos++];
+    const length = view.getUint16(pos);
+    if (length < 2 || pos + length > end) return null;
+    if (marker === 0xda) return length >= 8 && pos + length < end ? size ?? null : null;
+    if (marker === 0xc0 || marker === 0xc2) {
+      if (size || length < 11 || bytes[pos + 2] !== 8) return null;
+      const height = view.getUint16(pos + 3), width = view.getUint16(pos + 5), channels = bytes[pos + 7];
+      if (![1, 3].includes(channels) || length !== 8 + 3 * channels ||
+          !integer(width, 1, MAX_IMAGE_SIDE) || !integer(height, 1, MAX_IMAGE_SIDE)) return null;
+      size = { width, height };
+    } else if (![0xc4, 0xdb, 0xdd, 0xe0].includes(marker)) {
+      // Solo tablas JPEG, intervalo de reinicio y cabecera JFIF. No EXIF,
+      // comentarios ni otros perfiles (reexportar a sRGB sin metadatos).
+      return null;
+    } else if (marker === 0xe0 && (length !== 16 ||
+        [0x4a, 0x46, 0x49, 0x46, 0].some((byte, i) => bytes[pos + 2 + i] !== byte) ||
+        bytes[pos + 14] !== 0 || bytes[pos + 15] !== 0)) {
+      return null;
+    }
+    pos += length;
+  }
+  return null;
+}
+
+function dayImage(value) {
+  if (!object(value) || value.mime !== 'image/jpeg') return null;
+  const alt = text(value.alt, 140);
+  const { base64 } = value;
+  if (!alt || typeof base64 !== 'string' || base64.length > 4 * Math.ceil(MAX_IMAGE_BYTES / 3) ||
+      base64.length % 4 !== 0 || /[^A-Za-z0-9+/=]/u.test(base64) || !/^[^=]+={0,2}$/u.test(base64)) return null;
+  const decoded = atob(base64);
+  if (decoded.length > MAX_IMAGE_BYTES || btoa(decoded) !== base64) return null;
+  const bytes = Uint8Array.from(decoded, char => char.charCodeAt(0));
+  const size = jpegSize(bytes);
+  return size ? { alt, bytes, ...size } : null;
+}
+
 function day(value, inicio, fin, tz, legacy) {
   if (!object(value)) return null;
   const fecha = tripDate(value.fecha, inicio, fin);
@@ -356,7 +408,8 @@ function projectTrip({ source, inicio, fin, ficha, legacy }) {
     const normalized = day(entry, inicio, fin, tz, legacy);
     if (!normalized || seen.has(normalized.fecha)) return [];
     seen.add(normalized.fecha);
-    return [locate(normalized, entry.ciudad, coordinates(entry))];
+    const imagen = dayImage(entry.imagen);
+    return [locate(imagen ? { ...normalized, imagen } : normalized, entry.ciudad, coordinates(entry))];
   });
   const vuelos = tripFlights(ficha, source, inicio, fin);
   for (const { fecha } of vuelos) {

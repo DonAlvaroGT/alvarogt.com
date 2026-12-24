@@ -1,4 +1,4 @@
-import { address, adjacentDays, dayPickerLayout, hotelCoversNight, mapsHref, resolveTrip, routeTrip, selectDay, showDayCities } from './logic.mjs?v=20261221j';
+import { address, adjacentDays, dayPickerLayout, hotelCoversNight, mapsHref, resolveTrip, routeTrip, selectDay, showDayCities } from './logic.mjs?v=20261224a';
 import { clockText, madridDifference, sameOffset, sortSchedule } from './clock.mjs?v=20261221f';
 import { claimedCasaToken, parentCasa, readTravelDoc } from '../access.mjs?v=20261221';
 import { createViajesGoogle } from '../google-access.mjs?v=20261220e';
@@ -74,6 +74,49 @@ function daySection(card, title, field, content) {
   section.dataset.field = field;
   section.append(el('h3', title), content);
   card.append(section);
+}
+function showDayImage(card, image) {
+  if (!image) return null;
+  const { bytes, alt, width, height } = image;
+  const photo = el('img', null, 'day-image');
+  photo.alt = alt;
+  photo.width = width;
+  photo.height = height;
+  photo.hidden = true;
+  const fallback = el('p', `Imagen no disponible. ${alt}`);
+  fallback.hidden = true;
+  const media = el('div');
+  media.append(photo, fallback);
+  daySection(card, 'Imagen del día', 'imagen', media);
+
+  let url;
+  let active = true;
+  function release() {
+    if (url === undefined) return;
+    photo.removeAttribute('src');
+    URL.revokeObjectURL(url);
+    url = undefined;
+  }
+  void (async () => {
+    // La primera tarjeta se construye en un template. Espera a que se monte
+    // en el documento activo antes de asignar el src y pedir la decodificación.
+    await Promise.resolve();
+    if (!active || !photo.isConnected) return;
+    try {
+      url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+      photo.src = url;
+      await photo.decode();
+      if (!active) return;
+      if (photo.naturalWidth !== width || photo.naturalHeight !== height) throw new Error('Dimensiones JPEG');
+      photo.hidden = false;
+    } catch {
+      if (!active) return;
+      release();
+      photo.remove();
+      fallback.hidden = false;
+    }
+  })();
+  return () => { active = false; release(); };
 }
 function addressLine(value) {
   const clean = address(value);
@@ -252,7 +295,7 @@ function facts(card, pairs) {
   }
   card.append(dl);
 }
-let refreshDay, stopWeather;
+let refreshDay, stopWeather, stopDayImage;
 window.addEventListener('popstate', () => {
   if (selectedId !== currentId()) void syncSession();
   else refreshDay?.();
@@ -359,6 +402,7 @@ function dayPicker(view, data) {
     title.textContent = isToday ? 'Hoy' : 'Plan del día';
     date.replaceChildren(timeEl(fecha, dateLabel(fecha)));
     if (dia) date.append(` · ${dia.tipo}`);
+    stopDayImage?.();
     content.replaceChildren();
     const { vuelos, reservas } = detallesDia(data, fecha);
     if (vuelos.length) {
@@ -370,6 +414,7 @@ function dayPicker(view, data) {
     weather.hidden = !dia;
     updateText(weather, dia ? weatherText ?? 'Previsión no disponible' : '');
     daySections(content, dia, hotels.filter(hotel => hotelCoversNight(hotel, fecha)), reservas, data.tz, fecha);
+    stopDayImage = showDayImage(content, dia?.imagen);
     if (!content.childElementCount) content.append(el('p', 'No hay detalles para este día.'));
     const coords = dia?.coords ?? data.coords;
     if (dia && coords && fecha >= hoy) {
@@ -473,6 +518,8 @@ function render(data, session) {
 
 function showGate(message) {
   refreshDay = null;
+  stopDayImage?.();
+  stopDayImage = null;
   stopWeather?.();
   stopWeather = null;
   stopNatas?.();
@@ -572,6 +619,7 @@ signOut.addEventListener('click', async () => {
 retry.addEventListener('click', () => void syncSession(true));
 // Casa puede autorizarse o cerrar sesión después de que cargue un iframe precargado.
 if (embedded) setInterval(() => void syncSession(), 1000);
+window.addEventListener('pagehide', () => stopDayImage?.());
 window.addEventListener('pageshow', event => {
   if (event.persisted && (currentSession() || selectedSession)) void syncSession(true);
 });

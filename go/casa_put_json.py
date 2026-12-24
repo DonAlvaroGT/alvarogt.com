@@ -27,6 +27,8 @@ SA = Path.home() / ".hermes/gabinete/secrets/tablongo-firebase-adminsdk.json"
 PROJECT = "tablongo"
 SCOPES = ("https://www.googleapis.com/auth/datastore", "https://www.googleapis.com/auth/cloud-platform")
 BASE = f"https://firestore.googleapis.com/v1/projects/{PROJECT}/databases/(default)/documents/casa_json"
+# Margen bajo los límites de documento (1 MiB) y valor de campo (1 MiB - 89 B).
+TRAVEL_BODY_MAX_BYTES = 900 * 1024
 UPDATE_TIME = re.compile(
     r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})[Tt](?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
     r"(?:\.[0-9]{1,9})?(?:[Zz]|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
@@ -71,6 +73,8 @@ def _send(method: str, url: str, headers: dict, data: bytes | None = None) -> tu
 
 def put(name: str, body: str, expected_update_time: str | None = None) -> None:
     doc = DOCS[name]
+    if doc in ("viajes", "viajes_casa") and len(body.encode("utf-8")) > TRAVEL_BODY_MAX_BYTES:
+        raise SystemExit("body de Viajes supera 900 KiB UTF-8; reduce el borrador antes de subir")
     query = {"updateMask.fieldPaths": "body"}
     if expected_update_time is not None:
         query["currentDocument.updateTime"] = _update_time(expected_update_time)
