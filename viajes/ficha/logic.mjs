@@ -318,8 +318,25 @@ function validId(value) {
 
 export function routeTrip(pathname, search) {
   const ids = new URLSearchParams(search).getAll('viaje');
-  if (pathname === '/viajes/lisboa/') return ids.length ? null : 'lisboa';
+  if (legacyRoute(pathname)) return ids.length ? null : 'lisboa';
   return pathname === '/viajes/ficha/' && ids.length === 1 && validId(ids[0]) ? ids[0] : null;
+}
+
+const lisboaHoy = '/viajes/lisboa/hoy/';
+const isLisboaHoy = pathname => pathname === lisboaHoy || pathname === '/viajes/lisboa/hoy';
+
+export const legacyRoute = pathname => pathname === '/viajes/lisboa/' || isLisboaHoy(pathname);
+
+export function isTodayMode(pathname, search) {
+  if (!routeTrip(pathname, search)) return false;
+  if (isLisboaHoy(pathname)) return true;
+  const days = new URLSearchParams(search).getAll('dia');
+  return pathname === '/viajes/ficha/' && days.length === 1 && days[0] === 'hoy';
+}
+
+export function todayPath(id) {
+  if (!validId(id)) return null;
+  return id === 'lisboa' ? lisboaHoy : `/viajes/ficha/?viaje=${encodeURIComponent(id)}&dia=hoy`;
 }
 
 function activeFicha(source) {
@@ -448,9 +465,9 @@ export function itinerary(trip, fecha) {
   return { dentro, activo };
 }
 
-export function selectDay(trip, search, now = new Date()) {
+export function selectDay(trip, search, now = new Date(), pathname = '/viajes/ficha/') {
   const hoy = localDate(trip.tz, now);
-  const requested = requestedDate(search);
+  const requested = isTodayMode(pathname, search) ? null : requestedDate(search);
   const manual = requested ? itinerary(trip, requested).activo : null;
   const { dentro, activo } = itinerary(trip, hoy);
   return { hoy, dentro, manual: !!manual, dia: manual ?? activo ?? trip.dias[0] ?? null };

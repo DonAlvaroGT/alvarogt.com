@@ -1,9 +1,9 @@
-import { address, adjacentDays, dayPickerLayout, hotelCoversNight, mapsHref, resolveTrip, routeTrip, selectDay, showDayCities } from './logic.mjs?v=20261224a';
+import { address, adjacentDays, dayPickerLayout, hotelCoversNight, isTodayMode, legacyRoute, mapsHref, resolveTrip, routeTrip, selectDay, showDayCities, todayPath } from './logic.mjs?v=20261225a';
 import { clockText, madridDifference, sameOffset, sortSchedule } from './clock.mjs?v=20261221f';
 import { claimedCasaToken, parentCasa, readTravelDoc } from '../access.mjs?v=20261221';
 import { createViajesGoogle } from '../google-access.mjs?v=20261220e';
-import { applyHeroTheme, mountShell } from './shell.mjs?v=20261221i';
-import { compartir, detallesDia, textoDia } from './compartir.mjs?v=20261221f';
+import { applyHeroTheme, mountShell } from './shell.mjs?v=20261225a';
+import { compartir, compartirHoy, detallesDia, textoDia } from './compartir.mjs?v=20261225a';
 import { airportMilestone, FLIGHTAWARE, flightCountdown, flightLine, FR24, needsConfirm } from './flight.mjs?v=20261221f';
 import { fetchForecast, weatherResult } from './weather.mjs?v=20261221f';
 import { mountNatas, natasStore } from './natas.mjs?v=20261221g';
@@ -13,8 +13,10 @@ const $ = selector => document.querySelector(selector);
 const gate = $('#gate'), app = $('#app'), status = $('#status');
 const signIn = $('#sign-in'), signOut = $('#sign-out'), retry = $('#retry');
 const embedded = window.parent !== window;
-const legacyRoute = location.pathname === '/viajes/lisboa/';
-$('#google-standalone').href = new URL(location.pathname, location.origin).href;
+const syncStandalone = () => { $('#google-standalone').href = location.href; };
+syncStandalone();
+const todayMode = () => isTodayMode(location.pathname, location.search);
+let initialTodayScroll = todayMode();
 let project, google, login, googleUser = null, selectedSession, selectedId, pending;
 let firebaseApp, authService, stopNatas;
 let googleBusy = true;
@@ -44,13 +46,14 @@ async function openNatas(session) {
 }
 
 async function readTrip(session, id, signal) {
+  const legacy = legacyRoute(location.pathname);
   const parent = parentAccess();
   const isParent = parent?.email === session;
-  const authorized = isParent ? await parent.idToken() : !legacyRoute && await claimedCasaToken(session);
+  const authorized = isParent ? await parent.idToken() : !legacy && await claimedCasaToken(session);
   const token = authorized || (!isParent && await session.getIdToken());
   const isCurrent = () => !signal.aborted && session === currentSession() && id === currentId();
   if (!token || !isCurrent()) return null;
-  return resolveTrip({ id, casa: !!authorized, legacyRoute, signal,
+  return resolveTrip({ id, casa: !!authorized, legacyRoute: legacy, signal,
     read: doc => isCurrent() ? readTravelDoc({ doc, project, token, signal, request: fetch }) : null });
 }
 
@@ -297,6 +300,7 @@ function facts(card, pairs) {
 }
 let refreshDay, stopWeather, stopDayImage;
 window.addEventListener('popstate', () => {
+  syncStandalone();
   if (selectedId !== currentId()) void syncSession();
   else refreshDay?.();
 });
@@ -343,9 +347,15 @@ function dayPicker(view, data) {
   function navigate(fecha) {
     if (selectedId !== currentId()) { void syncSession(); return; }
     const url = new URL(location.href);
+    if (todayMode()) {
+      initialTodayScroll = false;
+      if (legacyRoute(url.pathname)) url.pathname = '/viajes/lisboa/';
+      url.searchParams.delete('dia');
+    }
     if (fecha) url.searchParams.set('fecha', fecha);
     else url.searchParams.delete('fecha');
     if (url.href !== location.href) history.pushState(null, '', url.href);
+    syncStandalone();
     refreshDay();
   }
   for (const [index, control] of [prev, next].entries()) {
@@ -370,7 +380,7 @@ function dayPicker(view, data) {
   auto.addEventListener('click', () => navigate(null));
   refreshDay = (now = new Date()) => {
     clocks(now);
-    const { dia, hoy, dentro, manual } = selectDay(data, location.search, now);
+    const { dia, hoy, dentro, manual } = selectDay(data, location.search, now, location.pathname);
     const fecha = dia?.fecha ?? hoy;
     const key = `${fecha}/${hoy}/${manual}`;
     if (key === painted) { timers.forEach(tick => tick(now)); return; }
@@ -434,9 +444,40 @@ function dayPicker(view, data) {
 
 const tripHotels = data => data.hoteles ?? (data.hotel ? [data.hotel] : []);
 
+function bindTodayLink(view, title, session, id) {
+  const button = view.querySelector('.today-link-share');
+  const feedback = view.querySelector('.today-link-status');
+  const url = new URL(todayPath(id), location.origin).href;
+  const active = () => button.isConnected && session === currentSession() && id === currentId();
+  let busy = false;
+  button.addEventListener('click', async () => {
+    if (busy || !active()) return;
+    busy = true;
+    feedback.textContent = '';
+    const result = await compartirHoy(title, url, window, active);
+    busy = false;
+    if (!active()) return;
+    if (result === 'clipboard') feedback.textContent = 'Enlace copiado.';
+    if (result === 'noop') feedback.textContent = 'No se ha podido compartir ni copiar el enlace.';
+  });
+}
+
+function scrollToInitialDay() {
+  if (!initialTodayScroll) return;
+  const card = $('#day-card');
+  requestAnimationFrame(() => {
+    if (!initialTodayScroll || !todayMode() || !card?.isConnected || app.hidden) return;
+    initialTodayScroll = false;
+    if (card.hidden) return;
+    const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+    card.scrollIntoView({ block: 'start', behavior });
+  });
+}
+
 function render(data, session) {
   const view = $('#trip-view').content.cloneNode(true);
   view.querySelector('.hero h1').textContent = data.titulo;
+  bindTodayLink(view, data.titulo, session, selectedId);
   for (const [selector, value] of [['.destination', data.destino], ['.subtitle', data.subtitulo], ['.group', data.grupo]]) {
     const node = view.querySelector(selector);
     if (value) { node.textContent = value; node.hidden = false; }
@@ -561,6 +602,7 @@ async function syncSession(force = false) {
     app.hidden = false;
     gate.hidden = true;
     signOut.hidden = parentOk();
+    scrollToInitialDay();
   } catch {
     if (request.signal.aborted || session !== currentSession() || id !== currentId()) return;
     pending = null;

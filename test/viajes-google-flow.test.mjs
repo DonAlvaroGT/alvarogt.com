@@ -16,7 +16,7 @@ const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const routes = [
   ['/viajes/', '#gate-sign-in', '#gate-status', read('../viajes/index.html').match(/<script type="module">([\s\S]*?)<\/script>/)[1]],
-  ...['/viajes/lisboa/', '/viajes/ficha/'].map(path => [path, '#sign-in', '#status', read('../viajes/ficha/app.mjs')])
+  ...['/viajes/lisboa/', '/viajes/lisboa/hoy/', '/viajes/ficha/'].map(path => [path, '#sign-in', '#status', read('../viajes/ficha/app.mjs')])
 ];
 
 // Ejecuta la puerta de cada página. Solo se sustituyen el DOM, la red y el SDK de Firebase.

@@ -29,6 +29,9 @@ button:disabled{opacity:.62;cursor:default}
 .hero-clocks span{display:inline-block}
 
 .trip-content{padding-top:clamp(.65rem,3vw,1.4rem);display:grid;grid-template-columns:minmax(0,1fr);gap:1rem}
+.today-link{display:flex;align-items:center;flex-wrap:wrap;gap:.25rem .65rem}
+.today-link-share{display:inline-flex;align-items:center;gap:.4rem;padding:.3rem .65rem;background:white;color:var(--blue);border:1px solid #a4bfda;font-size:.84rem}
+.today-link-status{margin:0;font-size:.84rem}
 .guide-sections{display:flex;flex-wrap:wrap;gap:.25rem .4rem}
 .guide-sections a{display:inline-flex;align-items:center;min-height:44px;padding:0 .6rem;border-radius:.65rem;background:var(--gold);color:var(--blue);font-size:.84rem;font-weight:750}
 .trip-content :is(.days,.card)[id]{scroll-margin-top:.65rem}
