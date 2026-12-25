@@ -38,12 +38,22 @@ export function textoDia(data, dia, tiempo = dia.tiempo) {
 // Si la persona cancela no copiamos el texto privado sin avisar.
 export async function compartir(text, api = globalThis) {
   const body = String(text || '');
+  return shareOrCopy({ text: body }, body, api);
+}
+
+// title es el título ya proyectado de la ficha, nunca el grupo ni el resumen.
+export function compartirHoy(title, url, api = globalThis, active = () => true) {
+  return shareOrCopy({ title, url }, url, api, active);
+}
+
+async function shareOrCopy(payload, copy, api, active = () => true) {
   if (api.navigator && typeof api.navigator.share === 'function') {
-    try { await api.navigator.share({ text: body }); return 'share'; }
+    try { await api.navigator.share(payload); return 'share'; }
     catch (error) { if (error?.name === 'AbortError') return 'cancel'; }
   }
+  if (!active()) return 'noop';
   if (api.navigator?.clipboard && typeof api.navigator.clipboard.writeText === 'function') {
-    try { await api.navigator.clipboard.writeText(body); return 'clipboard'; } catch { /* sin portapapeles */ }
+    try { await api.navigator.clipboard.writeText(copy); return 'clipboard'; } catch { /* sin portapapeles */ }
   }
   return 'noop';
 }

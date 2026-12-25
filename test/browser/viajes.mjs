@@ -296,7 +296,7 @@ test('móvil: relojes vivos, tiempo por día, vuelo programado y resumen por por
   await page.clock.fastForward(60_000);
   await matchText(page, '.hero-clocks', /Aquí 21:01.*Destino 00:31/u);
   await matchText(page, '.flight-countdown', 'Faltan 29 min');
-  await page.getByRole('button', { name: 'Compartir' }).click();
+  await page.getByRole('button', { name: 'Compartir resumen', exact: true }).click();
   await matchText(page, '.share-status', 'Resumen copiado.');
   const result = await page.evaluate(() => window.copiedText);
   assert.match(result, /Ciudad imaginaria\nTiempo: Ahora 17 °C.*\nVuelos\n- ZZ42[\s\S]*Plan\n- Paseo/u);
@@ -514,13 +514,50 @@ test('móvil: Lisboa conserva su URL, fecha y tipos legacy; no permite cambiar d
   assert.deepEqual(calls, ['viajes']);
 });
 
+test('Compartir hoy: enlace limpio, copia, scroll tras Google e historial manual', async t => {
+  const { page, calls } = await mobile(t, { role: 'guest' });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.addInitScript(() => {
+    window.dayScrolls = [];
+    const scroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (options) {
+      if (this.id === 'day-card') window.dayScrolls.push(options.behavior);
+      return scroll.call(this, options);
+    };
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { window.copiedToday = text; } } });
+  });
+  await page.goto(guide('papel', `&dia=hoy&fecha=${next}#privado`));
+  await matchText(page, '#status', 'Sin sesión');
+  assert.deepEqual(await page.evaluate(() => window.dayScrolls), []);
+  await page.getByRole('button', { name: 'Continuar con Google' }).click();
+  await page.waitForFunction(() => window.dayScrolls.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.dayScrolls), ['instant']);
+  await matchText(page, '#today-title', 'Hoy');
+  const shareToday = page.getByRole('button', { name: 'Compartir hoy', exact: true });
+  const clean = guide('papel', '&dia=hoy');
+  await shareToday.click();
+  await matchText(page, '.today-link-status', 'Enlace copiado.');
+  assert.equal(await page.evaluate(() => window.copiedToday), clean);
+  await page.evaluate(() => Object.defineProperty(navigator, 'share', { value: async payload => { window.sharedToday = payload; } }));
+  await shareToday.click();
+  assert.deepEqual(await page.evaluate(() => window.sharedToday), { title: 'Cabecera de papel', url: clean });
+  await page.locator('.day-choice').nth(1).click();
+  assert.equal(new URL(page.url()).searchParams.has('dia'), false);
+  await matchText(page, '.day-content', 'Plan del jardín');
+  await page.goBack();
+  await matchText(page, '#today-title', 'Hoy');
+  assert.deepEqual(await page.evaluate(() => window.dayScrolls), ['instant']);
+  assert.deepEqual(calls, ['viajes']);
+});
+
 const natasDays = [{ fecha: date, plan: 'Paseo de prueba' }];
 const natasDoc = (natas = true) => doc(trip('lisboa', 'Lisboa ficticia', { activa: true, extras: { natas }, dias: natasDays }),
   trip('india', 'India ficticia', { activa: true, tema: 'india', extras: { natas: true }, dias: natasDays }),
   trip('otro', 'Otra ficha', { activa: true, tema: 'lisboa', extras: { natas: true }, dias: natasDays }));
 const natasCard = view => view.locator('[data-card="natas"]');
 
-test('natas móvil: justo después del banner y antes del selector y del plan', async t => {
+test('Compartir hoy y natas en móvil: después del banner y antes del selector y del plan', async t => {
   const { page } = await mobile(t, { sharedDoc: natasDoc() });
   for (const url of [guide('lisboa', `&fecha=${date}`), `${origin}${legacy}?fecha=${date}`]) {
     await page.goto(url);
@@ -534,8 +571,11 @@ test('natas móvil: justo después del banner y antes del selector y del plan', 
         const selector = document.querySelector('.day-picker');
         const plan = document.querySelector('.day-content');
         const box = el => el.getBoundingClientRect();
-        return banner.nextElementSibling === node.parentElement && node.parentElement.firstElementChild === node &&
-          box(banner).bottom <= box(node).top && box(node).height > 0 && box(node).bottom <= box(selector).top &&
+        const share = document.querySelector('.today-link');
+        return banner.nextElementSibling === node.parentElement && node.parentElement.firstElementChild === share &&
+          share.nextElementSibling === node && node.nextElementSibling.matches('.guide-sections') &&
+          box(banner).bottom <= box(share).top && box(share).bottom <= box(node).top &&
+          box(node).height > 0 && box(node).bottom <= box(selector).top &&
           box(selector).height > 0 && box(selector).bottom <= box(plan).top && box(plan).height > 0;
       }), `${new URL(url).pathname} · ${width} px: banner, natas, selector y plan, en ese orden`);
     }
@@ -964,7 +1004,7 @@ test('ciudades solo en tira multiciudad, con etiquetas seguras en ficha común y
     assert.equal(await picker.getByRole('button', { name: /Llegada · Villa de Papel/u }).count(), 1);
     assert.doesNotMatch(await picker.innerText(), /Descartada|QWERTY|@/u);
     for (const asset of ['app.mjs', 'logic.mjs', 'ficha.css']) {
-      assert.equal(requests.find(url => url.pathname === `${generic}${asset}`)?.searchParams.get('v'), '20261224a');
+      assert.equal(requests.find(url => url.pathname === `${generic}${asset}`)?.searchParams.get('v'), '20261225a');
     }
   }
   for (const [id, layout] of [['una-ciudad', 'strip'], ['cuadricula', 'grid']]) {

@@ -78,6 +78,16 @@ export function mountShell() {
       </div>
     </header>
     <div class="trip-content">
+      <div class="today-link">
+        <button class="today-link-share" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+            <path d="M12 15V3m-4 4 4-4 4 4M5 12v8h14v-8"/>
+          </svg>
+          Compartir hoy
+        </button>
+        <p class="share-status today-link-status" role="status"></p>
+      </div>
       <nav class="guide-sections" aria-label="Secciones de la guía" hidden></nav>
       <section id="dias" class="days" hidden aria-labelledby="days-title">
         <div class="days-heading">
@@ -92,7 +102,7 @@ export function mountShell() {
         <header class="day-header">
           <div class="days-heading">
             <h2 id="today-title">Hoy</h2>
-            <button class="day-share" type="button" hidden>Compartir</button>
+            <button class="day-share" type="button" hidden>Compartir resumen</button>
           </div>
           <div class="day-meta">
             <p class="today-date" aria-live="polite"></p>
