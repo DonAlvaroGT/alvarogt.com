@@ -1,4 +1,4 @@
-import { address, adjacentDays, dayPickerLayout, hotelCoversNight, isTodayMode, legacyRoute, mapsHref, resolveTrip, routeTrip, selectDay, showDayCities, todayPath } from './logic.mjs?v=20261225a';
+import { address, adjacentDays, dayPickerLayout, hotelCoversNight, isTodayMode, legacyRoute, mapsHref, resolveTrip, routeTrip, selectDay, showDayCities, todayPath } from './logic.mjs?v=20261227a';
 import { clockText, madridDifference, sameOffset, sortSchedule } from './clock.mjs?v=20261221f';
 import { claimedCasaToken, parentCasa, readTravelDoc } from '../access.mjs?v=20261221';
 import { createViajesGoogle } from '../google-access.mjs?v=20261220e';
@@ -6,7 +6,7 @@ import { applyHeroTheme, mountShell } from './shell.mjs?v=20261225a';
 import { compartir, compartirHoy, detallesDia, textoDia } from './compartir.mjs?v=20261225a';
 import { airportMilestone, FLIGHTAWARE, flightCountdown, flightLine, FR24, needsConfirm } from './flight.mjs?v=20261221f';
 import { fetchForecast, weatherResult } from './weather.mjs?v=20261221f';
-import { mountNatas, natasStore } from './natas.mjs?v=20261221g';
+import { mountNatas, natasStore } from './natas.mjs?v=20261227a';
 
 mountShell();
 const $ = selector => document.querySelector(selector);
@@ -554,7 +554,7 @@ function render(data, session) {
   }
   sections.hidden = !sections.childElementCount;
   app.replaceChildren(view);
-  if (natas) stopNatas = mountNatas(natas, () => openNatas(session));
+  if (natas) stopNatas = mountNatas(natas, () => openNatas(session), data.natasLabels);
 }
 
 function showGate(message) {

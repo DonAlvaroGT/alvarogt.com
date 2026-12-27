@@ -100,6 +100,7 @@ h3{font-size:1.03rem;font-weight:750}
 .card dd{margin:0}
 .card .natas-rows{list-style:none;padding:0;margin:.65rem 0}
 .natas-rows li{display:grid;grid-template-columns:minmax(0,1fr) 44px 2.25rem 44px;align-items:center;gap:.35rem}
+.natas-label{overflow-wrap:anywhere}
 .natas-step{min-width:44px;padding:0;touch-action:manipulation}
 .natas-number{text-align:center;font-weight:750;font-variant-numeric:tabular-nums}
 .natas-all{width:100%;background:#ffce43;color:#122c4d;touch-action:manipulation}

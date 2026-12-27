@@ -2,6 +2,8 @@ import { esPrivado } from '../logic.mjs?v=20261221';
 import { CASA_TRAVEL_DOC, TRAVEL_DOC } from '../access.mjs?v=20261221';
 import { civilInstant, localDate, MADRID, sortSchedule, timeZone } from './clock.mjs?v=20261221f';
 
+import { natasLabels } from './natas.mjs?v=20261227a';
+
 const kinds = new Map([
   ['llegada', 'Llegada'], ['vuelta', 'Vuelta'], ['visita', 'Visita'], ['estancia', 'Estancia'],
   ['traslado', 'Traslado'], ['libre', 'Día libre']
@@ -451,6 +453,7 @@ function projectTrip({ source, inicio, fin, ficha, legacy }) {
     destino: text(ficha.destino), subtitulo: text(ficha.subtitulo), grupo: text(ficha.grupo),
     personas: integer(ficha.personas, 1, 100), chips: list(ficha.chips, 8).map(item => text(item, 60)).filter(Boolean),
     tema: themes.has(ficha.tema) ? ficha.tema : (legacy ? 'lisboa' : null), extras: enabled,
+    ...(enabled.natas === true ? { natasLabels: natasLabels(ficha.etiquetas_natas) } : {}),
     ...(tripCoords ? { coords: tripCoords } : {}),
     dias, vuelos, reservas: reservas.map(item => visit(item, inicio, fin)).filter(Boolean),
     hotel, ...(hotels.length > 1 ? { hoteles: hotels } : {}),

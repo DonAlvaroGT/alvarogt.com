@@ -582,7 +582,7 @@ test('Compartir hoy y natas en móvil: después del banner y antes del selector 
   }
 });
 
-test('natas móvil: cuatro etiquetas fijas, suelo cero y ronda en una transacción', async t => {
+test('natas móvil: cuatro etiquetas genéricas, suelo cero y ronda en una transacción', async t => {
   const { page } = await mobile(t, { role: 'guest', sharedDoc: natasDoc() });
   const assets = fichaRequests(page);
   await page.goto(guide('lisboa'));
@@ -590,14 +590,14 @@ test('natas móvil: cuatro etiquetas fijas, suelo cero y ronda en una transacci�
   await page.getByRole('button', { name: 'Continuar con Google' }).click();
   const card = natasCard(page), status = card.locator('.natas-status');
   await matchText(card, '.natas-total', 'Total: 0');
-  assertFreshAssets(assets, ['natas.mjs']);
-  assert.deepEqual(await card.locator('li > span:first-child').allTextContents(), ['Gusito', 'Nacho', 'Álvaro', 'Molletito']);
+  assertFreshAssets(assets, ['app.mjs', 'logic.mjs', 'natas.mjs', 'ficha.css']);
+  assert.deepEqual(await card.locator('li > span:first-child').allTextContents(), ['Participante 1', 'Participante 2', 'Participante 3', 'Participante 4']);
   await page.setViewportSize({ width: 320, height: 900 });
   assert.ok(await card.locator('.natas-step').evaluateAll(nodes => nodes.every(node => {
     const box = node.getBoundingClientRect(); return box.width >= 44 && box.height >= 44 && box.right <= innerWidth;
   })));
-  const plus = card.getByRole('button', { name: 'Sumar una nata a Gusito' });
-  const minus = card.getByRole('button', { name: 'Quitar una nata a Gusito' });
+  const plus = card.getByRole('button', { name: 'Sumar una nata a Participante 1' });
+  const minus = card.getByRole('button', { name: 'Quitar una nata a Participante 1' });
   const all = card.getByRole('button', { name: '¡Natas para todos!' });
   assert.ok(await minus.isDisabled());
   await plus.tap();
@@ -631,6 +631,38 @@ test('natas móvil: cuatro etiquetas fijas, suelo cero y ronda en una transacci�
   assert.deepEqual(await page.evaluate(() => window.mockCounterEvents.at(-1)), ['stop']);
 });
 
+test('natas móvil: etiquetas privadas tras entrar; las inválidas no salen en filas ni botones', async t => {
+  const payload = natasDoc();
+  const alias = 'W'.repeat(32);
+  payload.viajes[0].ficha.etiquetas_natas = {
+    gusito: '  Brújula  ', nacho: '<img src=x onerror=alert(1)>', alvaro: alias,
+    molletito: 'Invisible\u202e', otra: 'Etiqueta ajena'
+  };
+  const { page, calls } = await mobile(t, { role: 'guest', sharedDoc: payload });
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.goto(guide('lisboa'));
+  await matchText(page, '#status', 'Sin sesión');
+  assert.equal(await natasCard(page).count(), 0);
+  assert.deepEqual(calls, []);
+  await page.getByRole('button', { name: 'Continuar con Google' }).click();
+  const card = natasCard(page);
+  await matchText(card, '.natas-total', 'Total: 0');
+  assert.deepEqual(calls, ['viajes']);
+  assert.deepEqual(await card.locator('.natas-label').allTextContents(), ['Brújula', 'Participante 2', alias, 'Participante 4']);
+  assert.equal(await card.locator('img').count(), 0);
+  assert.doesNotMatch(await card.innerHTML(), /onerror|Invisible|Etiqueta ajena/u);
+  assert.ok(await card.locator('.natas-label').evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth)));
+  assert.ok(await card.getByRole('button', { name: 'Quitar una nata a Brújula' }).isDisabled());
+  await card.getByRole('button', { name: 'Sumar una nata a Brújula' }).tap();
+  await matchText(card, '.natas-total', 'Total: 1');
+  const events = await page.evaluate(() => window.mockCounterEvents);
+  assert.deepEqual(events.find(([kind]) => kind === 'commit')?.[1],
+    { gusito: 1, nacho: 0, alvaro: 0, molletito: 0, updatedAt: 'mock-server-timestamp' });
+  await page.getByRole('button', { name: 'Salir', exact: true }).click();
+  await matchText(page, '#status', 'Sin sesión');
+  assert.equal(await card.count(), 0);
+});
+
 test('natas móvil: sin bandera booleana ni en India u otra ficha, tampoco se conecta al SDK', async t => {
   const { page } = await mobile(t, { sharedDoc: natasDoc('true') });
   for (const [url, title] of [[guide('lisboa'), 'Lisboa ficticia'], [`${origin}${legacy}`, 'Lisboa ficticia'],
@@ -646,7 +678,7 @@ test('natas móvil: sin bandera booleana ni en India u otra ficha, tampoco se co
 test('natas móvil: denegación, regla pendiente, errores de red y reintento sin cambios fantasma', async t => {
   const { page } = await mobile(t, { sharedDoc: natasDoc(), counterReadError: 'permission-denied' });
   await page.goto(guide('lisboa'));
-  const card = natasCard(page), plus = card.getByRole('button', { name: 'Sumar una nata a Nacho' });
+  const card = natasCard(page), plus = card.getByRole('button', { name: 'Sumar una nata a Participante 2' });
   const retry = card.getByRole('button', { name: 'Reintentar' });
   await matchText(card, '.natas-status', /Sin permiso.*regla aún no esté publicada/u);
   assert.ok(await plus.isDisabled());
@@ -1003,8 +1035,8 @@ test('ciudades solo en tira multiciudad, con etiquetas seguras en ficha común y
     assert.deepEqual(await picker.locator('.day-city').allTextContents(), ['Villa de Papel', 'Lago Verde', 'Bahía Azul', 'Puerto de Papel']);
     assert.equal(await picker.getByRole('button', { name: /Llegada · Villa de Papel/u }).count(), 1);
     assert.doesNotMatch(await picker.innerText(), /Descartada|QWERTY|@/u);
-    for (const asset of ['app.mjs', 'logic.mjs', 'ficha.css']) {
-      assert.equal(requests.find(url => url.pathname === `${generic}${asset}`)?.searchParams.get('v'), '20261225a');
+    for (const asset of ['app.mjs', 'logic.mjs', 'ficha.css', 'natas.mjs']) {
+      assert.equal(requests.find(url => url.pathname === `${generic}${asset}`)?.searchParams.get('v'), '20261227a');
     }
   }
   for (const [id, layout] of [['una-ciudad', 'strip'], ['cuadricula', 'grid']]) {

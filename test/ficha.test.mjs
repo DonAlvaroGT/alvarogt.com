@@ -377,6 +377,28 @@ test('natas exige la bandera booleana y el ID Lisboa; no proyecta identidades ni
   assert.deepEqual(selectTrip(doc({ ...legacy, ficha: { activa: true } }), 'lisboa').extras, {});
 });
 
+test('natas: las etiquetas privadas se proyectan solo para Lisboa activa y solo por clave propia', () => {
+  const defaults = { gusito: 'Participante 1', nacho: 'Participante 2', alvaro: 'Participante 3', molletito: 'Participante 4' };
+  function read(labels, legacy = false, natas = true, id = 'lisboa') {
+    const ficha = { activa: true, extras: { natas }, etiquetas_natas: labels, dias: [{ fecha: inicio, tipo: 'llegada', plan: 'Paseo' }] };
+    return selectTrip(doc({ id, inicio, fin, [legacy ? 'ficha_lisboa' : 'ficha']: ficha }), id);
+  }
+  for (const legacy of [false, true]) {
+    for (const value of [undefined, null, [], 'Cometa', 1]) assert.deepEqual(read(value, legacy).natasLabels, defaults);
+    const labels = Object.assign(Object.create({ molletito: 'Heredada' }), JSON.parse(
+      '{"gusito":"  Brújula  ","nacho":"<img src=x>","alvaro":"  Cometa 2  ","__proto__":"Ignorada","sobra":"Ignorada"}'));
+    const projected = read(labels, legacy);
+    assert.deepEqual(projected.natasLabels, { ...defaults, gusito: 'Brújula', alvaro: 'Cometa 2' });
+    assert.doesNotMatch(textoDia(projected, projected.dias[0]), /Brújula|Cometa|Participante/u);
+    for (const invalid of ['', '   ', true, {}, ['Cometa'], 'A'.repeat(33), 'ﷺ'.repeat(9), 'A\n', 'A\u202e', 'A\u034f', 'https://example.test', '＜b＞']) {
+      assert.deepEqual(read({ gusito: invalid }, legacy).natasLabels, defaults);
+    }
+    assert.equal(read({ gusito: 'A'.repeat(32) }, legacy).natasLabels.gusito, 'A'.repeat(32));
+    assert.equal(read(labels, legacy, false).natasLabels, undefined);
+  }
+  assert.equal(read({ gusito: 'Cometa' }, false, true, 'india').natasLabels, undefined);
+});
+
 test('natas: suscripción solo confirmada y transacción reintentada con la versión más reciente', async () => {
   const path = 'viajes_contadores/lisboa_natas', db = {}, timestamp = Symbol('serverTimestamp');
   const zero = { gusito: 0, nacho: 0, alvaro: 0, molletito: 0 };
