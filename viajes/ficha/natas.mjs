@@ -1,9 +1,20 @@
-const people = new Map([
-  ['gusito', 'Gusito'], ['nacho', 'Nacho'], ['alvaro', 'Álvaro'], ['molletito', 'Molletito']
-]);
+// Claves de almacenamiento existentes, nunca etiquetas de interfaz.
+const people = new Set(['gusito', 'nacho', 'alvaro', 'molletito']);
+const labelLimit = 32;
 const limit = 500;
 const values = fn => Object.fromEntries([...people.keys()].map(key => [key, fn(key)]));
 const fail = code => Object.assign(new Error(code), { code });
+
+export function natasLabels(raw) {
+  const labels = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return Object.fromEntries([...people].map((key, index) => {
+    const value = Object.hasOwn(labels, key) ? labels[key] : null;
+    const clean = typeof value === 'string' && value.length <= labelLimit && !/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(value)
+      ? value.normalize('NFKC').trim() : '';
+    const valid = clean.length <= labelLimit && /^[\p{L}\p{N}][\p{L}\p{M}\p{N} '’\-]*$/u.test(clean);
+    return [key, valid ? clean : `Participante ${index + 1}`];
+  }));
+}
 
 function countsFrom(snapshot) {
   if (!snapshot.exists()) return values(() => 0);
@@ -59,7 +70,7 @@ export function natasMessage(error) {
   }
 }
 
-export function mountNatas(card, openStore) {
+export function mountNatas(card, openStore, labels) {
   const el = (tag, text, className) => {
     const node = card.ownerDocument.createElement(tag);
     if (text) node.textContent = text;
@@ -86,12 +97,13 @@ export function mountNatas(card, openStore) {
   const controls = [];
   let stop, store, counts, busy = false, disposed = false, generation = 0;
   let connected = false, error, loading = true;
-  for (const [key, name] of people) {
+  for (const key of people) {
+    const name = labels[key];
     const row = el('li');
     const num = el('span', '—', 'natas-number');
     const minus = button('−1', 'natas-step', () => void change(key, -1), `Quitar una nata a ${name}`);
     const plus = button('+1', 'natas-step', () => void change(key, 1), `Sumar una nata a ${name}`);
-    row.append(el('span', name), minus, num, plus);
+    row.append(el('span', name, 'natas-label'), minus, num, plus);
     rows.append(row);
     controls.push({ key, num, minus, plus });
   }
