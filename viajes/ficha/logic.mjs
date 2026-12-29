@@ -2,8 +2,6 @@ import { esPrivado } from '../logic.mjs?v=20261221';
 import { CASA_TRAVEL_DOC, TRAVEL_DOC } from '../access.mjs?v=20261221';
 import { civilInstant, localDate, MADRID, sortSchedule, timeZone } from './clock.mjs?v=20261221f';
 
-import { natasKeys, natasLabels } from './natas.mjs?v=20261229a';
-
 const kinds = new Map([
   ['llegada', 'Llegada'], ['vuelta', 'Vuelta'], ['visita', 'Visita'], ['estancia', 'Estancia'],
   ['traslado', 'Traslado'], ['libre', 'Día libre']
@@ -14,8 +12,7 @@ const visits = new Map([['comida', 'Comida'], ['entrada', 'Entradas'], ['visita'
 // selectors or imports. Only the historic Lisboa payload has a default.
 const themes = new Set(['oceano', 'india', 'lisboa']);
 const extras = new Map([
-  ['utiles', ficha => utilDetails(ficha.util)],
-  ['natas', (_, id) => id === 'lisboa']
+  ['utiles', ficha => utilDetails(ficha.util)]
 ]);
 const PROSE_LIMIT = 800;
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -444,17 +441,15 @@ function projectTrip({ source, inicio, fin, ficha, legacy }) {
   const enabled = {};
   for (const [key, project] of extras) {
     if ((object(ficha.extras) && Object.hasOwn(ficha.extras, key) && ficha.extras[key] === true) || (legacy && ficha.extras === undefined && key === 'utiles')) {
-      const value = project(ficha, source.id);
+      const value = project(ficha);
       if (value) enabled[key] = value;
     }
   }
-  const keys = enabled.natas === true ? natasKeys(ficha.claves_natas) : null;
   return {
     inicio, fin, tz, legacy, titulo: text(ficha.titulo) ?? text(source.titulo) ?? (legacy ? 'Lisboa' : 'Guía de viaje'),
     destino: text(ficha.destino), subtitulo: text(ficha.subtitulo), grupo: text(ficha.grupo),
     personas: integer(ficha.personas, 1, 100), chips: list(ficha.chips, 8).map(item => text(item, 60)).filter(Boolean),
     tema: themes.has(ficha.tema) ? ficha.tema : (legacy ? 'lisboa' : null), extras: enabled,
-    ...(enabled.natas === true ? { natasKeys: keys, natasLabels: natasLabels(ficha.etiquetas_natas, keys) } : {}),
     ...(tripCoords ? { coords: tripCoords } : {}),
     dias, vuelos, reservas: reservas.map(item => visit(item, inicio, fin)).filter(Boolean),
     hotel, ...(hotels.length > 1 ? { hoteles: hotels } : {}),
