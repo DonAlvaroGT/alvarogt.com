@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buscarRecetas, enlacesDelDia, filtrosRecetas, lineasReceta, mostrarRecetario,
-  planificarFecha, resumenPlanificado, textoReceta} from './recetas.mjs?v=20261229a';
+  planificarFecha, resumenPlanificado, textoReceta} from './recetas.mjs?v=20261229b';
 
 const recipes = new Map([['demo',{title:'Sopa lunar'}],['old',{title:'Sopa antigua',archived:true}]]);
 const date = '2030-01-02';

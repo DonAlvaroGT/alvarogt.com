@@ -250,6 +250,11 @@ export function recetario({token, project, bucket, today}) {
     if (!source) return;
     const epoch = generation;
     const {date,slot,shortcuts,fields} = planControls(source.date,source.slot);
+    const needsSlot = !Object.hasOwn(slots,source.slot);
+    if (needsSlot) {
+      slot.prepend(new Option('Elige turno',''));
+      slot.value = '';
+    }
     const form = el('form','');
     form.className = 'mover-plan';
     form.setAttribute('aria-label','Mover ' + recipes.get(id).title + ' · ' + label);
@@ -266,6 +271,11 @@ export function recetario({token, project, bucket, today}) {
     form.onsubmit = async event => {
       event.preventDefault();
       if (epoch !== generation || moveEditor !== editor || editor.saving) return;
+      if (needsSlot && !Object.hasOwn(slots,slot.value)) {
+        status.textContent = 'Elige un turno.';
+        slot.focus();
+        return;
+      }
       const target = planificarFecha(date.value,id,slot.value);
       if (!target) { status.textContent = 'Elige una fecha y un turno válidos.'; return; }
       if (target.key === key || (target.plan.date === source.date && target.plan.slot === source.slot)) {

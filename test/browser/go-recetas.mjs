@@ -305,7 +305,10 @@ test('plan: salto de año en Madrid, historial local, retry, turnos, planes lega
     await button(shortcuts,label).click();
     assert.equal(await date.inputValue(),expected);
   }
-  await panel.getByRole('combobox',{name:'Turno'}).selectOption('cena');
+  const slot = panel.getByRole('combobox',{name:'Turno'});
+  assert.deepEqual(await slot.locator('option').allTextContents(),['Comida','Cena']);
+  assert.equal(await slot.inputValue(),'comida');
+  await slot.selectOption('cena');
   await button(panel,'Añadir a una fecha').click();
   await visible(summary.filter({hasText:'Próxima: 1 de enero de 2031'}));
   assert.deepEqual(writes.map(x=>[x.key,x.payload.slot]),[[`${tomorrow}~cena~main`,{stringValue:'cena'}]]);
@@ -348,6 +351,33 @@ const setPlan = (table, date, slot, id = 'main') => {
   return key;
 };
 
+test('Mover exige elegir turno antes de escribir si el plan no tiene un turno válido', async t => {
+  for (const [sourceSlot,targetSlot,targetLabel] of [[undefined,'cena','Cena'],['merienda','comida','Comida']]) {
+    const {page,login,writes,plans} = await open(t,{route:''});
+    const original = plan(legacyKey,today,'main',sourceSlot);
+    plans.set(legacyKey,original);
+    await login();
+    const from = dayCard(page,today), to = dayCard(page,tomorrow);
+    const form = await openMove(from), slot = moveSlot(form), save = button(form,'Guardar');
+    assert.deepEqual(await slot.locator('option').allTextContents(),['Elige turno','Comida','Cena']);
+    assert.equal(await slot.inputValue(),'');
+    await button(form,'Mañana').click();
+    await save.click();
+    await visible(form.getByRole('status').filter({hasText:/^Elige un turno\.$/u}));
+    assert.equal(await slot.inputValue(),'');
+    assert.deepEqual(writes,[]);
+    assert.strictEqual(plans.get(legacyKey),original);
+    assert.equal(plans.has(mealKey(tomorrow,targetSlot)),false);
+    await slot.selectOption(targetSlot);
+    await save.click();
+    await visible(moveButton(to,targetLabel));
+    await hidden(moveButton(from,'Sin turno'));
+    assert.deepEqual(writes.map(({method,url}) => [method,url]),[['POST',commitUrl]]);
+    assert.equal(plans.has(legacyKey),false);
+    assert.deepEqual(plans.get(mealKey(tomorrow,targetSlot))?.fields,fields({date:tomorrow,recipeId:'main',slot:targetSlot}));
+  }
+});
+
 test('Mover en móvil: traslada un plan legado y permite cambiar solo el turno; no pasa a Compartir ni Copiar', async t => {
   const {page,panel,login,writes,reads,plans} = await open(t,{route:''});
   const unrelated = setPlan(plans,tomorrow,'cena','side');
@@ -382,6 +412,7 @@ test('Mover en móvil: traslada un plan legado y permite cambiar solo el turno; 
   assert.equal(plans.has(unrelated),true);
   const second = await openMove(to,'Cena');
   assert.equal(await moveDate(second).inputValue(),tomorrow);
+  assert.deepEqual(await moveSlot(second).locator('option').allTextContents(),['Comida','Cena']);
   assert.equal(await moveSlot(second).inputValue(),'cena');
   await moveSlot(second).selectOption('comida');
   await button(second,'Guardar').click();
@@ -462,6 +493,7 @@ test('Mover conserva el plato y el formulario ante un fallo; si falta el origen 
   const original = plans.get(legacyKey);
   commit.error = 'UNAVAILABLE';
   await moveDate(form).fill(tomorrow);
+  await moveSlot(form).selectOption('comida');
   const save = button(form,'Guardar');
   await save.click();
   await visible(form.getByRole('status').filter({hasText:notMoved}));
@@ -485,6 +517,7 @@ test('Mover no envía el commit tras cambiar de sesión mientras espera el ID to
   await login();
   const form = await openMove(dayCard(page,today));
   await button(form,'Mañana').click();
+  await moveSlot(form).selectOption('comida');
   await page.evaluate(endpoint => {
     window.mockIdToken = () => new Promise(resolve => {
       delete window.mockIdToken;
@@ -539,6 +572,7 @@ test('Mover ignora una respuesta tardía de commit en la nueva sesión', {timeou
     };
   },commitUrl);
   await button(form,'Mañana').click();
+  await moveSlot(form).selectOption('comida');
   await button(form,'Guardar').click();
   await received;
   assert.equal(await button(form,'Guardar').isDisabled(),true);
