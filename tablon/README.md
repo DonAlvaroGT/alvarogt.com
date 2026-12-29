@@ -1,130 +1,65 @@
 # Tablón familiar
 
-Estado: backend desplegado, frontend aún en modo local. El proyecto Firebase `tablongo` tiene Firestore, reglas y cinco Cloud Functions activas en `europe-west1`. La UI aprobada sigue funcionando en `localStorage`; la sincronización remota y la carga inicial de datos todavía no están conectadas.
+Producción: <https://alvarogt.com/tablon/> y la pestaña Tablón de `/casa/`.
+El cliente de producción está conectado a `tablongo`: no es la demo local.
+La revisión del 29 de diciembre de 2026 fue de solo lectura. Confirma la
+configuración y el código instalado, no un recorrido real con cuentas de casa.
 
-La aplicación publicada sin configuración válida muestra «Backend pendiente» y no ofrece un login falso. En `file:`, `localhost` o `127.0.0.1` permite un modo local claramente separado y no seguro: guarda datos en `localStorage`, y el rol escrito en el prompt no verifica identidad.
+## Qué se comprobó en producción
 
-## Decisiones implementadas
+| Pieza | Evidencia y alcance |
+| --- | --- |
+| Página pública | GitHub Pages publica `main`. El HTML de `/tablon/`, el de `/casa/` y `/tablon/firebase.public.json` coinciden byte a byte con `ae49066`. El HTML arranca Firebase Auth, Firestore y Functions (`europe-west1`) y pide el módulo del tablero a `board` con un token Firebase. `/tablon/_private/board.js` devuelve 404. |
+| Módulo protegido | `board` respondió 401 sin sesión y 204 a la preconsulta CORS del origen canónico. Cloud Run enviaba el 100 % del tráfico a `board-00005-puc`. El `src/board.js` del ZIP de origen de esa revisión coincide byte a byte con `tablon/_private/board.js`. No se hizo un GET autenticado del módulo desde una cuenta familiar. |
+| Functions | Metadatos de `tablongo`: Functions v2 activas en `europe-west1` (`nodejs22`). Los ZIP de origen por generación de `board`, `childDone`, `adultDone`, `validateTask`, `rejectTask`, `undoDone`, `requestRedemption`, `validateRedemption`, `rejectRedemption`, `manageCatalog` y `createDailyInstances` son idénticos entre sí (SHA-256 `39c55c8e5cb06bb6557a24316f7febfcebc5a2822b80bc1194aae9de97b5b6f8`). Esto identifica el paquete de origen, no demuestra que sus operaciones funcionen de extremo a extremo. `manageViajesCasa` también figura activa, fuera del flujo de Tablón. |
+| Auth | Google y correo/contraseña habilitados. `alvarogt.com` figura como dominio autorizado; `www.alvarogt.com` no, aunque aparezca en el cliente. El acceso infantil independiente usa correo/contraseña. Firebase Auth registra una cuenta habilitada con proveedor de contraseña y el claim `childRole: supervised`; no se inició sesión ni se comprobó el claim en un token del navegador. |
+| Firestore | Base `(default)` nativa en `europe-west1`. La revisión de reglas publicada el 21 de diciembre de 2026 exige el claim infantil para su acceso y no permite al navegador escribir instancias, premios de puntos ni saldos. Se revisaron las reglas publicadas, no se leyeron documentos ni se probaron permisos con sesiones familiares. `firebase.rules.example` es una plantilla, no la prueba de lo publicado. |
 
-- Firebase como proveedor previsto: Authentication con Google y Firestore.
-- Allowlist adulta: `adult-1@example.com` y `adult-2@example.com`.
-- Una identidad infantil compartida sin login propio; su mecanismo de acceso supervisado aún debe configurarse y emitir un claim no manipulable por el navegador.
-- Niños: leer tareas visibles y marcarlas. No crean, editan, validan, deshacen ni gestionan puntos.
-- Toda marca infantil queda `child_done`, pendiente de validación adulta.
-- Adultos pueden crear/editar tareas, marcar, validar y deshacer.
-- Puntos acumulativos e idempotentes: una concesión por instancia y beneficiario; deshacer no resta.
-- Cuatro tareas iniciales provisionales, todas rotuladas `EJEMPLO`, para individual, compartida, diaria y semanal. Se sustituyen o cargan después.
+## Fuente, paquete y autorización
 
-## Auditoría de seguridad
+- `index.html` pide `board` tras establecer la sesión e importa el JS de la
+  respuesta en memoria. `frontend-alternative/app.js` no está en ese recorrido.
+  El estado de demo en `localStorage` del módulo se reserva a orígenes no
+  productivos; en producción no sustituye a Firestore.
+- `firebase.json` copia `_private/board.js` a `functions/src/board.js` al preparar
+  Functions. El `main` efectivo del paquete es `functions/src/index.mjs`: usa
+  Admin SDK directamente. `functions/src/firebase-admin.adapter.mjs` está
+  versionado e incluido sin cambios en el ZIP, pero no se importa en la ruta
+  activa. Ni su presencia ni el repo por sí solos prueban qué está desplegado.
+- Los ZIP no son una copia exacta del repo: `src/index.mjs`, `src/board-gate.mjs`
+  y `src/backend.contract.mjs` difieren en sus listas de autorización adulta.
+  Las listas del paquete son más amplias que sus equivalentes en Git; las
+  reglas activas de Firestore son otra barrera y no se debe inferir el mismo
+  permiso en las tres capas. No se listan identidades ni se cambia ningún permiso.
+- El servidor autoriza el GET de `board` y las callables; la UI no concede el
+  rol infantil. Dentro de Casa, la vista puede usar el token y Firestore de la
+  sesión adulta del padre si el iframe aún no tiene usuario propio. Las
+  callables, incluida la gestión, sí requieren un usuario Firebase Auth en
+  el iframe. Poder ver el tablero no demuestra que se pueda validar o canjear.
 
-`firebase.rules.example` es una plantilla para revisar en el emulador, no una prueba de que Firebase esté operativo. Las reglas:
+## Cómo se sincroniza
 
-- exigen autenticación, email verificado y allowlist exacta para adultos;
-- no permiten que el navegador escriba `pointAwards` ni `balances`;
-- limitan al niño a `pending → child_done`, sin editar puntos, actor o campos de control;
-- hacen append-only las acciones y no exponen el historial a la identidad infantil;
-- bloquean el borrado de tareas, instancias, acciones y premios;
-- no aceptan un rol escrito por el cliente: `childRole` debe provenir de un mecanismo confiable.
+El módulo empaquetado lee `tasks`, `taskInstances`, `balances`, `rewards` y
+`redemptions` con `onSnapshot`, y `history` solo en la vista adulta. Al salir
+retira las suscripciones. Las acciones de tareas, canjes y catálogo van por
+callables; no se sincronizan subiendo `localStorage`. El paquete usa
+transacciones de Firestore para tareas y canjes. Marcar una tarea deja la
+validación pendiente, incluso al marcar como adulto; la validación adulta
+concede puntos. Pedir un canje no descuenta saldo hasta validarlo. Las lecturas
+se actualizan mediante los listeners, no por una segunda escritura del cliente.
 
-La configuración local no es seguridad: cualquiera que abra la demo puede escribir `adulto`, modificar `localStorage` o ejecutar JavaScript. La UI solo sirve para probar el flujo; producción debe autorizar en Firebase/backend.
+Queda por comprobar con una sesión autorizada de cada rol que carga el módulo,
+que Firestore entrega los snapshots previstos y que se mantiene la distinción
+entre ver y actuar desde Casa. No se invocaron callables, no se ejecutó el job
+periódico y no se verificaron efectos, reintentos ni propagación entre clientes
+en vivo. Las pruebas que escriben quedan fuera de esta revisión.
 
-## Backend obligatorio para validar y sumar
+## Pruebas locales
 
-### Contrato de Cloud Functions/Admin SDK (implementación portable pendiente de conexión)
-
-La carpeta `functions/` contiene la capa pura, handlers con Admin SDK y pruebas; las Functions están desplegadas en el proyecto real sin conservar credenciales en el repositorio. `backend.contract.mjs` fija validaciones reutilizables.
-Las Functions deben exponer estas operaciones callable/HTTP y devolver `{ ok,
-instance, actionId }` (o un error de autorización/validación). `eventId` es
-obligatorio, estable para reintentos, y una misma clave con payload distinto debe
-fallar.
-
-Archivos nuevos:
-
-- `functions/package.json`: scripts locales, sin dependencias instaladas.
-- `functions/src/pure.mjs`: actor confiable, comandos, replay, premio idempotente e instancias periódicas.
-- `functions/src/index.mjs`: stubs explícitos `child_done`, `validate_task`, `adult_done`, `undo_done` y job periódico.
-- `functions/src/firebase-admin.adapter.mjs`: adaptador aislado; no se carga en las pruebas.
-- `functions/test/backend.test.mjs`: pruebas sin SDK ni red.
-
-Cuando Álvaro lo autorice, instalar dependencias dentro de `functions/` con `npm
-install firebase-admin firebase-functions` y probar con el emulador de Firebase.
-No se ejecuta aquí para no guardar secretos ni activar servicios. Falta conectar
-el adaptador a Firestore transaccional, Auth y exports reales, y probarlo con el
-emulador. La configuración de Console del proyecto `tablongo`, Auth/Google,
-Firestore, dominios, identidad infantil confiable, reglas, CORS y Functions
-sigue pendiente de comprobación. Blaze/facturación sigue pendiente: no activar,
- vincular ni aceptar cargos.
-
-
-| Operación | Entrada | Actor | Transición | Escritura atómica |
-|---|---|---|---|---|
-| `child_done` | `taskId`, `instanceId`, `eventId` | identidad infantil supervisada | `pending → child_done` | instancia + acción append-only |
-| `validate_task` | `taskId`, `instanceId`, `eventId` | adulto allowlist + correo verificado | `child_done → validated` | instancia + acción + premio/balance |
-| `adult_done` | `taskId`, `instanceId`, `eventId` | adulto allowlist + correo verificado | `pending → adult_done` | instancia + acción + premio/balance |
-| `undo_done` | `taskId`, `instanceId`, `eventId` | adulto allowlist + correo verificado | `child_done/validated/adult_done → pending` | instancia + acción; nunca resta |
-
-La Function debe leer tarea/instancia del servidor, rechazar tareas archivadas o
-no activas, derivar puntos y beneficiarios de la tarea (nunca de la petición),
-y usar una transacción Firestore. La clave de instancia es `taskId:period`; la
-de premio es `instanceId:beneficiary`. El premio solo se crea si el estado final
-es `validated` o `adult_done` y no existe aún; después se incrementa el balance
-en la misma transacción. Un replay de `eventId` devuelve el resultado guardado
-sin repetir efectos. La creación periódica de instancias debe ser un job
-confiable: para cada tarea activa, crear idempotentemente `taskId:period` solo si
-su frecuencia (diaria o días semanales) coincide; no acepta periodos inventados
-por el cliente.
-
-No se deben usar escrituras directas del navegador para estas operaciones: el
-cliente solo llama a Functions. Admin SDK omite reglas, por lo que la Function
-debe repetir autenticación, allowlist, email verificado, rol infantil
-supervisado y autorización de asignación.
-
-Cloud Functions (o un servidor confiable con Admin SDK) debe:
-
-1. Verificar Firebase Auth, email verificado y allowlist adulta en cada llamada; resolver la identidad infantil solo mediante el mecanismo supervisado acordado.
-2. Validar que la instancia, tarea, beneficiario y puntos existen y que la transición es válida: niño `pending → child_done`; adulto `child_done → validated`, o `pending → adult_done`; adulto puede deshacer sin borrar historial.
-3. Registrar una acción append-only con `actorUid`, rol servidor, timestamp e `idempotencyKey`; rechazar claves reutilizadas con payload distinto y devolver el mismo resultado al reintentar.
-4. En una única transacción, comprobar el estado y crear `pointAwards/{instanceId_beneficiary}` con clave determinista. Solo si no existe, sumar el balance. Marcar la instancia como premiada únicamente dentro de esa operación. Nunca aceptar `points`, `actor`, `role` o `balance` del cliente como autoridad.
-5. Mantener el historial aunque se deshaga una tarea. Una nueva validación tras un deshacer no debe volver a sumar el mismo premio de la misma instancia.
-
-## Guía para la siguiente fase (no hacer ahora)
-
-La configuración pública y el nombre `tablongo` son documentación, no demuestran que exista una conexión operativa. Cuando Álvaro autorice la siguiente fase, comprobarlo en estas URLs oficiales, sin copiar aquí credenciales ni secretos:
-
-1. Proyecto: [Firebase Console](https://console.firebase.google.com/) → confirmar que el proyecto seleccionado es `tablongo` y que su configuración coincide con `firebase.example.json`.
-2. Authentication / Google: [Authentication](https://console.firebase.google.com/project/_/authentication/providers) → comprobar que Google está habilitado y que el acceso funciona para `adult-1@example.com` y `adult-2@example.com`, con email verificado.
-3. Dominios: [Authentication → Settings → Authorized domains](https://console.firebase.google.com/project/_/authentication/settings) → comprobar el origen publicado exacto, `localhost` solo para desarrollo y ningún dominio sobrante.
-4. Firestore producción: [Firestore Database](https://console.firebase.google.com/project/_/firestore) → comprobar que la base de producción existe y que no se usa una base de pruebas.
-5. Allowlist: comprobar en la autenticación/backend que solo están permitidos `adult-1@example.com` y `adult-2@example.com`; no confiar en una allowlist escrita por el navegador.
-6. Identidad infantil supervisada: acordar y comprobar el mecanismo compartido sin login propio, con autorización supervisada y un `childRole` emitido de forma confiable; verificar que JavaScript no puede falsificarlo.
-7. Reglas: revisar y probar `firebase.rules.example` en el [Rules Playground](https://console.firebase.google.com/project/_/firestore/rules) o en un entorno local autorizado; comprobar lectura por asignación, escritura adulta, transición infantil, append-only e idempotencia. No desplegar esta plantilla por el mero hecho de existir.
-8. Functions: comprobar en [Functions](https://console.firebase.google.com/project/_/functions) que existe un backend confiable desplegado para autenticación, transiciones, historial, premios y balances atómicos; hoy no existe en esta app.
-9. CORS: comprobar que el origen publicado exacto está permitido únicamente donde corresponda y que las peticiones no dependen de credenciales expuestas.
-10. Prueba de ambos adultos: repetir login y una operación autorizada con cada cuenta, comprobar rechazo de una cuenta no permitida y verificar los efectos en Firestore sin duplicación.
-
-La facturación puede aparecer al crear Firestore en producción o al desplegar Functions: [Billing](https://console.firebase.google.com/project/_/usage/details). No activar ningún plan, vincular facturación ni aceptar cargos sin autorización expresa de Álvaro.
-
-Checklist de estado documental: proyecto, Authentication/Google y Firestore no están verificados desde este repo; dominios, allowlist, identidad infantil supervisada, reglas, Functions, CORS y prueba de ambos adultos siguen pendientes. No se ejecuta esta guía desde este repo: requiere decisiones y acceso de Álvaro.
-
-## Pruebas
-
-Sin red ni credenciales:
+Desde la raíz, sin credenciales de producción:
 
 ```sh
-node test-app.mjs
-node domain.test.mjs
-node domain.security.test.mjs
-node --check app.js
-node --check domain.mjs
-node --check config.mjs
+node --test tablon/*.test.mjs tablon/test/*.test.mjs tablon/functions/test/*.test.mjs
+npm run check --prefix tablon/functions
 git diff --check
 ```
-
-## Límites actuales
-
-La configuración pública documentada del proyecto `tablongo` queda cargada por `config.mjs` como metadato de arranque, pero no hay login Google conectado en la app, reglas publicadas, sincronización remota ni backend funcionando. El modo local no es seguro y solo sirve para probar la interfaz.
-
-No se activan `TABLON_CONFIG`, login Google, sincronización, reglas, Functions ni Hosting en este encargo. La configuración pública cargada no demuestra que el backend esté operativo.
-
-Frontend canónico: index.html (implementación inline única servida).
-La implementación alternativa se conserva fuera de la ruta activa en frontend-alternative/app.js.

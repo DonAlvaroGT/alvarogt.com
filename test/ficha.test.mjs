@@ -13,7 +13,6 @@ import { applyHeroTheme } from '../viajes/ficha/shell.mjs';
 import { airportMilestone, FLIGHTAWARE, flightCountdown, flightLine, FR24, needsConfirm } from '../viajes/ficha/flight.mjs';
 import { fetchForecast, forecastText, weatherResult } from '../viajes/ficha/weather.mjs';
 import { compartir, detallesDia, textoDia } from '../viajes/ficha/compartir.mjs';
-import { natasMessage, natasStore } from '../viajes/ficha/natas.mjs';
 
 const inicio = '2032-04-04', fin = '2032-04-06';
 const trip = (id, fields = {}) => ({ id, inicio, fin, ficha: { activa: true }, ...fields });
@@ -359,102 +358,28 @@ test('tema y extras son opt-in y los tipos y textos pasan por listas fijas', () 
   assert.equal(mapsHref('Calle de Papel 1'), 'https://www.google.com/maps/search/?api=1&query=Calle%20de%20Papel%201');
 });
 
-test('natas exige la bandera booleana y el ID Lisboa; no proyecta identidades ni documentos', () => {
+test('la ficha no proyecta identidades, documentos ni marcado', () => {
   const fake = '<style>body{display:none}</style>';
-  const ficha = { activa: true, tema: 'lisboa', participantes: ['Nombre Ficticio'], identidad: 'Identidad ficticia',
+  const ficha = { activa: true, participantes: ['Nombre Ficticio'], identidad: 'Identidad ficticia',
     documentos: { pasaporte: 'Documento ficticio' }, css: fake, html: fake,
     dias: [{ fecha: inicio, plan: ['Paseo', 'Pasaporte ficticio', 'Participantes: Nombre Ficticio', 'Identidad: Nombre Ficticio', fake] }] };
-  for (const id of ['lisboa', 'india', 'otro']) {
-    for (const natas of [undefined, false, 'true', 1, { activo: true }, true]) {
-      const data = selectTrip(doc(trip(id, { ficha: { ...ficha, extras: { natas, participantes: true, identidad: true } } })), id);
-      assert.deepEqual(data.extras, id === 'lisboa' && natas === true ? { natas: true } : {});
-      assert.deepEqual(data.dias[0].plan, ['Paseo']);
-      assert.doesNotMatch(JSON.stringify(data), /identidad|Ficticio|ficticio|pasaporte|participantes|style/iu);
-    }
-  }
-  const legacy = { id: 'lisboa', inicio, fin, ficha_lisboa: { extras: { natas: true } } };
-  assert.deepEqual(selectTrip(doc(legacy), 'lisboa').extras, { natas: true });
-  assert.deepEqual(selectTrip(doc({ ...legacy, ficha: { activa: true } }), 'lisboa').extras, {});
+  const data = selectTrip(doc(trip('papel', { ficha })), 'papel');
+  assert.deepEqual(data.dias[0].plan, ['Paseo']);
+  assert.doesNotMatch(JSON.stringify(data), /identidad|ficticio|pasaporte|participantes|style/iu);
 });
 
-test('natas: las etiquetas privadas se proyectan solo para Lisboa activa y solo por clave propia', () => {
-  const defaults = { gusito: 'Participante 1', nacho: 'Participante 2', alvaro: 'Participante 3', molletito: 'Participante 4' };
-  function read(labels, legacy = false, natas = true, id = 'lisboa') {
-    const ficha = { activa: true, extras: { natas }, etiquetas_natas: labels, dias: [{ fecha: inicio, tipo: 'llegada', plan: 'Paseo' }] };
-    return selectTrip(doc({ id, inicio, fin, [legacy ? 'ficha_lisboa' : 'ficha']: ficha }), id);
+test('Lisboa ignora los campos retirados sin perder útiles ni el plan', () => {
+  const ficha = { activa: true, extras: { utiles: true }, util: { entradas_app: true },
+    dias: [{ fecha: inicio, tipo: 'llegada', plan: 'Paseo de prueba' }] };
+  for (const key of ['ficha_lisboa', 'ficha']) {
+    const source = { id: 'lisboa', inicio, fin };
+    const expected = selectTrip(doc({ ...source, [key]: ficha }), 'lisboa');
+    const actual = selectTrip(doc({ ...source, [key]: { ...ficha, extras: { ...ficha.extras, natas: true },
+      claves_natas: { p1: 'campo_ficticio' }, etiquetas_natas: { campo_ficticio: 'Cometa' } } }), 'lisboa');
+    assert.deepEqual(actual, expected);
+    assert.equal(actual.extras.utiles.entradas, true);
+    assert.deepEqual(actual.dias[0].plan, ['Paseo de prueba']);
   }
-  for (const legacy of [false, true]) {
-    for (const value of [undefined, null, [], 'Cometa', 1]) assert.deepEqual(read(value, legacy).natasLabels, defaults);
-    const labels = Object.assign(Object.create({ molletito: 'Heredada' }), JSON.parse(
-      '{"gusito":"  Brújula  ","nacho":"<img src=x>","alvaro":"  Cometa 2  ","__proto__":"Ignorada","sobra":"Ignorada"}'));
-    const projected = read(labels, legacy);
-    assert.deepEqual(projected.natasLabels, { ...defaults, gusito: 'Brújula', alvaro: 'Cometa 2' });
-    assert.doesNotMatch(textoDia(projected, projected.dias[0]), /Brújula|Cometa|Participante/u);
-    for (const invalid of ['', '   ', true, {}, ['Cometa'], 'A'.repeat(33), 'ﷺ'.repeat(9), 'A\n', 'A\u202e', 'A\u034f', 'https://example.test', '＜b＞']) {
-      assert.deepEqual(read({ gusito: invalid }, legacy).natasLabels, defaults);
-    }
-    assert.equal(read({ gusito: 'A'.repeat(32) }, legacy).natasLabels.gusito, 'A'.repeat(32));
-    assert.equal(read(labels, legacy, false).natasLabels, undefined);
-  }
-  assert.equal(read({ gusito: 'Cometa' }, false, true, 'india').natasLabels, undefined);
-});
-
-test('natas: suscripción solo confirmada y transacción reintentada con la versión más reciente', async () => {
-  const path = 'viajes_contadores/lisboa_natas', db = {}, timestamp = Symbol('serverTimestamp');
-  const zero = { gusito: 0, nacho: 0, alvaro: 0, molletito: 0 };
-  const snapshot = (data, metadata = {}) => ({ exists: () => !!data, data: () => data, metadata });
-  const attempts = [], commits = [], events = [];
-  let allowed = true, saved, notify, watchError, concurrent;
-  const store = natasStore({
-    doc: (instance, collection, id) => { assert.equal(instance, db); return `${collection}/${id}`; },
-    onSnapshot(ref, opts, next, error) {
-      assert.equal(ref, path);
-      assert.deepEqual(opts, { includeMetadataChanges: true });
-      notify = next; watchError = error;
-      return () => events.push('unsubscribe');
-    },
-    async runTransaction(instance, callback) {
-      assert.equal(instance, db);
-      const tx = {
-        get: async ref => { assert.equal(ref, path); return snapshot(saved); },
-        set: (ref, next, options) => {
-          assert.equal(ref, path);
-          assert.deepEqual(options, saved ? { merge: true } : undefined);
-          attempts.push({ ...Object.fromEntries(Object.keys(zero).map(key => [key, saved ? saved[key] + next[key].increment : next[key]])),
-            updatedAt: next.updatedAt });
-        }
-      };
-      await callback(tx);
-      if (concurrent) { saved = concurrent; concurrent = null; await callback(tx); }
-      saved = attempts.at(-1);
-      commits.push(saved);
-    }, increment: increment => ({ increment }), serverTimestamp: () => timestamp
-  }, db, () => allowed);
-  const unsubscribe = store.watch({ ready: next => events.push(next), offline: () => events.push('offline'),
-    error: cause => events.push(natasMessage(cause)) });
-  notify(snapshot(null, { fromCache: true }));
-  notify(snapshot(zero, { hasPendingWrites: true }));
-  notify(snapshot({ ...zero, gusito: '0' }));
-  notify(snapshot({ ...zero, identidad: 'no admitir' }));
-  watchError({ code: 'permission-denied' });
-  unsubscribe();
-  assert.deepEqual(events, ['offline', 'El contador tiene datos no válidos.', zero,
-    'Sin permiso para el contador. Puede que la regla aún no esté publicada.', 'unsubscribe']);
-  await assert.rejects(() => store.change('gusito', -1), { code: 'count-limit' });
-  await store.change('gusito', 1);
-  assert.deepEqual(saved, { ...zero, gusito: 1, updatedAt: timestamp });
-  await store.change('gusito', -1);
-  assert.deepEqual(saved, { ...zero, updatedAt: timestamp });
-  concurrent = { ...zero, nacho: 1 };
-  await store.change('all', 1);
-  assert.deepEqual(attempts.at(-2), { gusito: 1, nacho: 1, alvaro: 1, molletito: 1, updatedAt: timestamp });
-  assert.deepEqual(saved, { gusito: 1, nacho: 2, alvaro: 1, molletito: 1, updatedAt: timestamp });
-  saved = { ...zero, molletito: 500 };
-  await assert.rejects(() => store.change('all', 1), { code: 'count-limit' });
-  assert.throws(() => store.change('participantes', 1), { code: 'invalid-action' });
-  allowed = false;
-  assert.throws(() => store.change('nacho', 1), { code: 'unauthenticated' });
-  assert.equal(commits.length, 3);
 });
 
 function dayWithProse(value, lugar = value) {

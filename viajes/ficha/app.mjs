@@ -1,4 +1,4 @@
-import { address, adjacentDays, dayPickerLayout, hotelCoversNight, isTodayMode, legacyRoute, mapsHref, resolveTrip, routeTrip, selectDay, showDayCities, todayPath } from './logic.mjs?v=20261227a';
+import { address, adjacentDays, dayPickerLayout, hotelCoversNight, isTodayMode, legacyRoute, mapsHref, resolveTrip, routeTrip, selectDay, showDayCities, todayPath } from './logic.mjs?v=20261229b';
 import { clockText, madridDifference, sameOffset, sortSchedule } from './clock.mjs?v=20261221f';
 import { claimedCasaToken, parentCasa, readTravelDoc } from '../access.mjs?v=20261221';
 import { createViajesGoogle } from '../google-access.mjs?v=20261220e';
@@ -6,7 +6,6 @@ import { applyHeroTheme, mountShell } from './shell.mjs?v=20261225a';
 import { compartir, compartirHoy, detallesDia, textoDia } from './compartir.mjs?v=20261225a';
 import { airportMilestone, FLIGHTAWARE, flightCountdown, flightLine, FR24, needsConfirm } from './flight.mjs?v=20261221f';
 import { fetchForecast, weatherResult } from './weather.mjs?v=20261221f';
-import { mountNatas, natasStore } from './natas.mjs?v=20261227a';
 
 mountShell();
 const $ = selector => document.querySelector(selector);
@@ -18,7 +17,6 @@ syncStandalone();
 const todayMode = () => isTodayMode(location.pathname, location.search);
 let initialTodayScroll = todayMode();
 let project, google, login, googleUser = null, selectedSession, selectedId, pending;
-let firebaseApp, authService, stopNatas;
 let googleBusy = true;
 const syncSignInButton = () => { signIn.disabled = googleBusy || !google || !!pending; };
 const parentAccess = () => parentCasa(window, location);
@@ -26,24 +24,6 @@ const parentOk = () => !!parentAccess();
 const currentSession = () => parentAccess()?.email ?? googleUser;
 const currentId = () => routeTrip(location.pathname, location.search);
 const unavailable = 'Guía no disponible.';
-
-async function openNatas(session) {
-  const active = () => currentId() === 'lisboa' && session === currentSession();
-  const noSession = () => Object.assign(new Error('Firebase Auth'), { code: 'unauthenticated' });
-  if (!active()) throw noSession();
-  if (typeof session === 'string') {
-    // Casa ya tiene un SDK autenticado. No convierte el token REST en una sesión local.
-    const bridge = () => active() && window.parent.__casaAuth?.boardFirestore?.();
-    const sdk = bridge();
-    if (!sdk) throw noSession();
-    return natasStore(sdk.api, sdk.firestore, () => bridge()?.firestore === sdk.firestore);
-  }
-  const authorized = () => active() && authService?.currentUser === session;
-  if (!authorized()) throw noSession();
-  const sdk = await import('https://www.gstatic.com/firebasejs/12.1.0/firebase-firestore.js');
-  if (!authorized()) throw noSession();
-  return natasStore(sdk, sdk.getFirestore(firebaseApp), authorized);
-}
 
 async function readTrip(session, id, signal) {
   const legacy = legacyRoute(location.pathname);
@@ -279,12 +259,12 @@ function liveClocks(view, data) {
     updateText(destination, sameOffset(zone, data.tz, now) ? '· Misma hora en destino' : `· Destino ${clockText(data.tz, now)}`);
   };
 }
-function infoCard(parent, title, name, before = null) {
+function infoCard(parent, title, name) {
   const card = el('section', null, 'card');
   card.dataset.card = name;
   card.id = name;
   card.append(el('h2', title));
-  parent.insertBefore(card, before);
+  parent.append(card);
   return card;
 }
 function facts(card, pairs) {
@@ -543,9 +523,6 @@ function render(data, session) {
     if (entradas) ul.append(el('li', 'Lleva las entradas en la app.'));
     card.append(ul);
   }
-  const natas = data.extras.natas === true
-    ? infoCard(view.querySelector('.trip-content'), 'Contador de natas', 'natas', view.querySelector('.guide-sections'))
-    : null;
   const sections = view.querySelector('.guide-sections');
   for (const target of view.querySelectorAll('.days:not([hidden]), [data-card]')) {
     const link = el('a', target.querySelector('h2').textContent);
@@ -554,7 +531,6 @@ function render(data, session) {
   }
   sections.hidden = !sections.childElementCount;
   app.replaceChildren(view);
-  if (natas) stopNatas = mountNatas(natas, () => openNatas(session), data.natasLabels);
 }
 
 function showGate(message) {
@@ -563,8 +539,6 @@ function showGate(message) {
   stopDayImage = null;
   stopWeather?.();
   stopWeather = null;
-  stopNatas?.();
-  stopNatas = null;
   app.hidden = true;
   app.replaceChildren();
   gate.hidden = false;
@@ -623,8 +597,7 @@ async function setup() {
       import('https://www.gstatic.com/firebasejs/12.1.0/firebase-auth.js')
     ]);
     // Igual que Viajes y Casa: restaura también IndexedDB antes de fijar la persistencia local.
-    firebaseApp = initializeApp(config);
-    const service = authService = auth.getAuth(firebaseApp);
+    const service = auth.getAuth(initializeApp(config));
     await auth.setPersistence(service, auth.browserLocalPersistence);
     const provider = new auth.GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });

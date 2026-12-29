@@ -13,9 +13,9 @@ const legacy = '/viajes/lisboa/';
 const date = '2032-04-04', next = '2032-04-05';
 const guide = (id, query = '') => `${origin}${generic}?viaje=${id}${query}`;
 const routes = new Map([
-  [generic, 'viajes/ficha/index.html'], [legacy, 'viajes/lisboa/index.html'], ['/viajes/', 'viajes/index.html'],
+  [generic, 'viajes/ficha/index.html'], [legacy, 'viajes/lisboa/index.html'], [`${legacy}hoy/`, 'viajes/lisboa/hoy/index.html'], ['/viajes/', 'viajes/index.html'],
   ['/mapa/', 'mapa/index.html'], ['/mapa/app.js', 'mapa/app.js'], ['/mapa/logic.mjs', 'mapa/logic.mjs'],
-  ...['app.mjs', 'clock.mjs', 'logic.mjs', 'shell.mjs', 'ficha.css', 'compartir.mjs', 'flight.mjs', 'weather.mjs', 'natas.mjs']
+  ...['app.mjs', 'clock.mjs', 'logic.mjs', 'shell.mjs', 'ficha.css', 'compartir.mjs', 'flight.mjs', 'weather.mjs']
     .map(f => [`${generic}${f}`, `viajes/ficha/${f}`]),
   ...['viajes/access.mjs', 'viajes/google-access.mjs', 'viajes/logic.mjs', 'google-login.mjs', 'pie.js', 'favicon.ico'].map(f => [`/${f}`, f])
 ]);
@@ -102,14 +102,9 @@ before(async () => {
 });
 after(async () => { await browser?.close(); });
 
-async function mobile(t, { role = 'family', parent = false, parentTrip = 'solo-casa', parentSdk = false,
-  sharedDoc = shared, casaDoc = casa, forecast, timezoneId = 'UTC', counter = null, counterReadError = null } = {}) {
+async function mobile(t, { role = 'family', parent = false, sharedDoc = shared, casaDoc = casa, forecast, timezoneId = 'UTC' } = {}) {
   const context = await browser.newContext({ ...devices['Pixel 7'], serviceWorkers: 'block', timezoneId });
   t.after(() => context.close());
-  // The runner blocks IP traffic. Mock the connection signal independently of the mocked SDK.
-  await context.addInitScript(() => {
-    Object.defineProperty(navigator, 'onLine', { get: () => window.mockOnline !== false });
-  });
   const calls = [], unexpected = [], errors = [];
   const js = (route, body) => route.fulfill({ contentType: 'text/javascript', headers: cors, body });
   const json = (route, status, value) => route.fulfill({ status, headers: cors, json: value });
@@ -123,14 +118,12 @@ async function mobile(t, { role = 'family', parent = false, parentTrip = 'solo-c
       if (path === '/casa/' && parent) return route.fulfill({ contentType: 'text/html', body: `<!doctype html>
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <script type="module">
-          ${parentSdk ? `import * as api from '${sdk}firebase-firestore.js'; const firestore = api.getFirestore({ parent: true });` : ''}
           window.casaOk = true; window.__casaAuth = {
             ok: () => window.casaOk, email: () => 'casa@example.test', idToken: async () => 'mock-casa'
-            ${parentSdk ? ', boardFirestore: () => window.casaOk ? { firestore, api } : null' : ''}
           };
           const frame = document.createElement('iframe');
           frame.title = 'Prueba Casa'; frame.style = 'width:100%;height:740px;border:0';
-          frame.src = '${generic}?viaje=${parentTrip}'; document.body.append(frame);
+          frame.src = '${generic}?viaje=solo-casa'; document.body.append(frame);
         </script>` });
       if (path === '/mapa/lib/leaflet.js') return js(route, '/* mapa sin teselas en la prueba de permisos */');
       if (path === '/mapa/lib/leaflet.css') return route.fulfill({ contentType: 'text/css', body: '' });
@@ -158,50 +151,14 @@ async function mobile(t, { role = 'family', parent = false, parentTrip = 'solo-c
       export const signInWithPopup = async () => { service.currentUser = user('family'); notify(service.currentUser); };
       export const signOut = async () => { service.currentUser = null; notify(null); };
     `);
+    // El índice de Viajes y el Mapa aún leen el resumen con el SDK.
     if (url.href === `${sdk}firebase-firestore.js`) return js(route, `
-      window.mockCounterEvents = [];
-      let data = ${JSON.stringify(counter)};
-      let listener;
-      const path = 'viajes_contadores/lisboa_natas';
-      const failure = code => Object.assign(new Error('mock'), { code });
-      const snapshot = (metadata = {}) => ({ exists: () => data !== null, data: () => structuredClone(data), metadata });
-      export const getFirestore = config => config;
+      export const getFirestore = app => app;
       export const doc = (_, collection, name) => collection + '/' + name;
       export const getDocFromServer = async path => {
         window.mockFirestoreReads ??= []; window.mockFirestoreReads.push(path);
         if (path !== 'casa_json/viajes') throw new Error('mock: ámbito inesperado');
         return { exists: () => true, data: () => ({ body: ${JSON.stringify(JSON.stringify(sharedDoc))} }) };
-      };
-      export const onSnapshot = (ref, options, next, error) => {
-        if (ref !== path || !options.includeMetadataChanges) throw new Error('mock: suscripción inesperada');
-        window.mockCounterEvents.push(['watch', ref]);
-        listener = next;
-        queueMicrotask(() => {
-          const code = window.mockReadError ?? ${JSON.stringify(counterReadError)};
-          if (code) error(failure(code)); else next(snapshot());
-        });
-        return () => { listener = undefined; window.mockCounterEvents.push(['stop']); };
-      };
-      export const serverTimestamp = () => 'mock-server-timestamp';
-      export const increment = increment => ({ increment });
-      window.mockCounterSnapshot = (next, metadata) => { data = next; listener?.(snapshot(metadata)); };
-      export const runTransaction = async (db, callback) => {
-        if (!db?.parent && db?.projectId !== 'demo-project') throw new Error('mock: sin app SDK');
-        let next;
-        window.mockCounterEvents.push(['transaction', db.parent ? 'casa' : 'local']);
-        await callback({
-          get: async ref => { if (ref !== path) throw new Error('mock: lectura inesperada'); return snapshot(); },
-          set: (ref, value, options) => {
-            if (ref !== path || next || !!options?.merge !== (data !== null)) throw new Error('mock: escritura inesperada');
-            next = Object.fromEntries(Object.entries(value).map(([field, op]) =>
-              [field, field === 'updatedAt' || data === null ? op : data[field] + op.increment]));
-          }
-        });
-        if (window.mockHoldCommit) await new Promise(resolve => { window.mockReleaseCommit = resolve; });
-        if (window.mockWriteError) throw failure(window.mockWriteError);
-        data = next;
-        window.mockCounterEvents.push(['commit', data]);
-        listener?.(snapshot());
       };
     `);
     if (url.href === rest + 'viajes' || url.href === rest + 'viajes_casa') {
@@ -551,186 +508,47 @@ test('Compartir hoy: enlace limpio, copia, scroll tras Google e historial manual
   assert.deepEqual(calls, ['viajes']);
 });
 
-const natasDays = [{ fecha: date, plan: 'Paseo de prueba' }];
-const natasDoc = (natas = true) => doc(trip('lisboa', 'Lisboa ficticia', { activa: true, extras: { natas }, dias: natasDays }),
-  trip('india', 'India ficticia', { activa: true, tema: 'india', extras: { natas: true }, dias: natasDays }),
-  trip('otro', 'Otra ficha', { activa: true, tema: 'lisboa', extras: { natas: true }, dias: natasDays }));
-const natasCard = view => view.locator('[data-card="natas"]');
-
-test('Compartir hoy y natas en móvil: después del banner y antes del selector y del plan', async t => {
-  const { page } = await mobile(t, { sharedDoc: natasDoc() });
-  for (const url of [guide('lisboa', `&fecha=${date}`), `${origin}${legacy}?fecha=${date}`]) {
+test('Lisboa legacy: carga sin contador ni SDK Firestore y conserva Compartir hoy bajo el banner', async t => {
+  const sharedDoc = doc({ id: 'lisboa', titulo: 'Lisboa ficticia', inicio: date, fin: next, ficha_lisboa: {
+    extras: { natas: true, utiles: true }, util: { entradas_app: true },
+    claves_natas: { p1: 'campo_1', p2: 'campo_2', p3: 'campo_3', p4: 'campo_4' },
+    etiquetas_natas: { campo_1: 'Cometa' },
+    dias: [{ fecha: date, tipo: 'llegada', plan: 'Paseo de prueba' }, { fecha: next, tipo: 'centro', plan: 'Plan del jardín' }]
+  } });
+  const { page, calls } = await mobile(t, { sharedDoc });
+  const removedRequests = [];
+  page.on('request', request => {
+    if (/viajes_contadores|firebase-firestore|\/natas\.mjs/u.test(request.url()) ||
+        request.postData()?.includes('viajes_contadores')) removedRequests.push(request.url());
+  });
+  for (const url of [guide('lisboa', `&fecha=${date}`), `${origin}${legacy}?fecha=${date}`, `${origin}${legacy}hoy/`]) {
+    const assets = fichaRequests(page);
     await page.goto(url);
     await matchText(page, '.day-content', 'Paseo de prueba');
+    await matchText(page, '[data-card="util"]', 'Lleva las entradas en la app.');
+    assert.equal(await page.locator('#natas, [data-card="natas"], a[href="#natas"]').count(), 0);
+    assert.equal(await page.getByText('Contador de natas', { exact: true }).count(), 0);
+    for (const asset of ['app.mjs', 'logic.mjs', 'ficha.css']) {
+      assert.equal(assets.find(request => request.pathname === `${generic}${asset}`)?.searchParams.get('v'), '20261229b');
+    }
     for (const width of [320, 393]) {
       await page.setViewportSize({ width, height: 900 });
-      const card = natasCard(page);
-      assert.equal(await card.count(), 1);
-      assert.ok(await card.evaluate(node => {
+      const share = page.getByRole('button', { name: 'Compartir hoy', exact: true });
+      assert.ok(await share.isVisible());
+      assert.ok(await share.evaluate(node => {
         const banner = document.querySelector('.hero');
+        const row = node.closest('.today-link');
         const selector = document.querySelector('.day-picker');
         const plan = document.querySelector('.day-content');
         const box = el => el.getBoundingClientRect();
-        const share = document.querySelector('.today-link');
-        return banner.nextElementSibling === node.parentElement && node.parentElement.firstElementChild === share &&
-          share.nextElementSibling === node && node.nextElementSibling.matches('.guide-sections') &&
-          box(banner).bottom <= box(share).top && box(share).bottom <= box(node).top &&
-          box(node).height > 0 && box(node).bottom <= box(selector).top &&
+        return banner.nextElementSibling?.firstElementChild === row &&
+          box(banner).bottom <= box(row).top && box(row).bottom <= box(selector).top &&
           box(selector).height > 0 && box(selector).bottom <= box(plan).top && box(plan).height > 0;
-      }), `${new URL(url).pathname} · ${width} px: banner, natas, selector y plan, en ese orden`);
+      }), `${new URL(url).pathname} · ${width} px: banner, Compartir hoy, selector y plan`);
     }
   }
-});
-
-test('natas móvil: cuatro etiquetas genéricas, suelo cero y ronda en una transacción', async t => {
-  const { page } = await mobile(t, { role: 'guest', sharedDoc: natasDoc() });
-  const assets = fichaRequests(page);
-  await page.goto(guide('lisboa'));
-  assert.equal(await natasCard(page).count(), 0);
-  await page.getByRole('button', { name: 'Continuar con Google' }).click();
-  const card = natasCard(page), status = card.locator('.natas-status');
-  await matchText(card, '.natas-total', 'Total: 0');
-  assertFreshAssets(assets, ['app.mjs', 'logic.mjs', 'natas.mjs', 'ficha.css']);
-  assert.deepEqual(await card.locator('li > span:first-child').allTextContents(), ['Participante 1', 'Participante 2', 'Participante 3', 'Participante 4']);
-  await page.setViewportSize({ width: 320, height: 900 });
-  assert.ok(await card.locator('.natas-step').evaluateAll(nodes => nodes.every(node => {
-    const box = node.getBoundingClientRect(); return box.width >= 44 && box.height >= 44 && box.right <= innerWidth;
-  })));
-  const plus = card.getByRole('button', { name: 'Sumar una nata a Participante 1' });
-  const minus = card.getByRole('button', { name: 'Quitar una nata a Participante 1' });
-  const all = card.getByRole('button', { name: '¡Natas para todos!' });
-  assert.ok(await minus.isDisabled());
-  await plus.tap();
-  await matchText(card, '.natas-total', 'Total: 1');
-  await minus.tap();
-  await matchText(card, '.natas-total', 'Total: 0');
-  assert.ok(await minus.isDisabled());
-  await page.evaluate(() => { window.mockHoldCommit = true; });
-  await all.tap();
-  await matchText(card, '.natas-status', 'Guardando…');
-  assert.ok(await card.locator('.natas-step, .natas-all').evaluateAll(nodes => nodes.every(node => node.disabled)));
-  assert.equal(await card.locator('.natas-total').innerText(), 'Total: 0');
-  await page.waitForFunction(() => !!window.mockReleaseCommit);
-  await page.evaluate(() => window.mockReleaseCommit());
-  await matchText(card, '.natas-total', 'Total: 4');
-  assert.deepEqual(await card.locator('.natas-number').allTextContents(), ['1', '1', '1', '1']);
-  const events = await page.evaluate(() => window.mockCounterEvents);
-  assert.deepEqual(events.filter(([name]) => name === 'transaction'), Array(3).fill(['transaction', 'local']));
-  assert.deepEqual(events.filter(([name]) => name === 'commit').map(([, next]) => next), [
-    { gusito: 1, nacho: 0, alvaro: 0, molletito: 0, updatedAt: 'mock-server-timestamp' },
-    { gusito: 0, nacho: 0, alvaro: 0, molletito: 0, updatedAt: 'mock-server-timestamp' },
-    { gusito: 1, nacho: 1, alvaro: 1, molletito: 1, updatedAt: 'mock-server-timestamp' }
-  ]);
-  await page.evaluate(() => window.mockCounterSnapshot({ gusito: 500, nacho: 1, alvaro: 1, molletito: 1 }));
-  await matchText(card, '.natas-total', 'Total: 503');
-  assert.ok(await plus.isDisabled() && await all.isDisabled());
-  await page.evaluate(() => { history.pushState(null, '', '?viaje=india'); dispatchEvent(new PopStateEvent('popstate')); });
-  await matchText(page, '.hero h1', 'India ficticia');
-  assert.equal(await card.count(), 0);
-  assert.equal(await status.count(), 0);
-  assert.deepEqual(await page.evaluate(() => window.mockCounterEvents.at(-1)), ['stop']);
-});
-
-test('natas móvil: etiquetas privadas tras entrar; las inválidas no salen en filas ni botones', async t => {
-  const payload = natasDoc();
-  const alias = 'W'.repeat(32);
-  payload.viajes[0].ficha.etiquetas_natas = {
-    gusito: '  Brújula  ', nacho: '<img src=x onerror=alert(1)>', alvaro: alias,
-    molletito: 'Invisible\u202e', otra: 'Etiqueta ajena'
-  };
-  const { page, calls } = await mobile(t, { role: 'guest', sharedDoc: payload });
-  await page.setViewportSize({ width: 320, height: 900 });
-  await page.goto(guide('lisboa'));
-  await matchText(page, '#status', 'Sin sesión');
-  assert.equal(await natasCard(page).count(), 0);
-  assert.deepEqual(calls, []);
-  await page.getByRole('button', { name: 'Continuar con Google' }).click();
-  const card = natasCard(page);
-  await matchText(card, '.natas-total', 'Total: 0');
-  assert.deepEqual(calls, ['viajes']);
-  assert.deepEqual(await card.locator('.natas-label').allTextContents(), ['Brújula', 'Participante 2', alias, 'Participante 4']);
-  assert.equal(await card.locator('img').count(), 0);
-  assert.doesNotMatch(await card.innerHTML(), /onerror|Invisible|Etiqueta ajena/u);
-  assert.ok(await card.locator('.natas-label').evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth)));
-  assert.ok(await card.getByRole('button', { name: 'Quitar una nata a Brújula' }).isDisabled());
-  await card.getByRole('button', { name: 'Sumar una nata a Brújula' }).tap();
-  await matchText(card, '.natas-total', 'Total: 1');
-  const events = await page.evaluate(() => window.mockCounterEvents);
-  assert.deepEqual(events.find(([kind]) => kind === 'commit')?.[1],
-    { gusito: 1, nacho: 0, alvaro: 0, molletito: 0, updatedAt: 'mock-server-timestamp' });
-  await page.getByRole('button', { name: 'Salir', exact: true }).click();
-  await matchText(page, '#status', 'Sin sesión');
-  assert.equal(await card.count(), 0);
-});
-
-test('natas móvil: sin bandera booleana ni en India u otra ficha, tampoco se conecta al SDK', async t => {
-  const { page } = await mobile(t, { sharedDoc: natasDoc('true') });
-  for (const [url, title] of [[guide('lisboa'), 'Lisboa ficticia'], [`${origin}${legacy}`, 'Lisboa ficticia'],
-    [guide('india'), 'India ficticia'], [guide('otro'), 'Otra ficha']]) {
-    await page.goto(url);
-    await matchText(page, '.hero h1', title);
-    assert.equal(await natasCard(page).count(), 0);
-    assert.equal(await page.locator('.hero + .trip-content > .guide-sections + .days').count(), 1);
-    assert.equal(await page.evaluate(() => !!window.mockCounterEvents), false);
-  }
-});
-
-test('natas móvil: denegación, regla pendiente, errores de red y reintento sin cambios fantasma', async t => {
-  const { page } = await mobile(t, { sharedDoc: natasDoc(), counterReadError: 'permission-denied' });
-  await page.goto(guide('lisboa'));
-  const card = natasCard(page), plus = card.getByRole('button', { name: 'Sumar una nata a Participante 2' });
-  const retry = card.getByRole('button', { name: 'Reintentar' });
-  await matchText(card, '.natas-status', /Sin permiso.*regla aún no esté publicada/u);
-  assert.ok(await plus.isDisabled());
-  await page.evaluate(() => { window.mockReadError = ''; });
-  await retry.tap();
-  await matchText(card, '.natas-total', 'Total: 0');
-  await page.evaluate(() => { window.mockOnline = false; window.dispatchEvent(new Event('offline')); });
-  await matchText(card, '.natas-status', 'Sin conexión');
-  assert.ok(await plus.isDisabled());
-  await page.evaluate(() => { window.mockOnline = true; window.dispatchEvent(new Event('online')); });
-  assert.equal(await plus.isEnabled(), true);
-  await page.evaluate(() => window.mockCounterSnapshot(null, { fromCache: true }));
-  await matchText(card, '.natas-status', 'Sin conexión');
-  assert.ok(await plus.isDisabled());
-  await page.evaluate(() => window.mockCounterSnapshot(null, {}));
-  await page.evaluate(() => { window.mockWriteError = 'unavailable'; });
-  await plus.tap();
-  await matchText(card, '.natas-status', 'Sin conexión');
-  assert.equal(await card.locator('.natas-total').innerText(), 'Total: 0');
-  await page.evaluate(() => { window.mockWriteError = 'permission-denied'; });
-  await plus.tap();
-  await matchText(card, '.natas-status', /Sin permiso.*regla aún no esté publicada/u);
-  assert.ok(await plus.isDisabled());
-  assert.equal(await page.evaluate(() => window.mockCounterEvents.filter(([kind]) => kind === 'commit').length), 0);
-});
-
-test('natas en Casa: usa el SDK autenticado del padre, no otro Google; un token REST solo no sirve', async t => {
-  for (const parentSdk of [true, false]) {
-    const { page } = await mobile(t, { parent: true, parentTrip: 'lisboa', parentSdk, role: 'guest', sharedDoc: natasDoc() });
-    await page.clock.install({ time: new Date('2032-04-03T19:00:00Z') });
-    await page.goto(`${origin}/casa/`);
-    const frame = page.frameLocator('iframe'), card = natasCard(frame);
-    await matchText(frame, '.hero h1', 'Lisboa ficticia');
-    assert.equal(await frame.locator('#sign-in').isVisible(), false);
-    if (parentSdk) {
-      await matchText(card, '.natas-total', 'Total: 0');
-      await card.getByRole('button', { name: '¡Natas para todos!' }).tap();
-      await matchText(card, '.natas-total', 'Total: 4');
-      assert.deepEqual(await page.evaluate(() => window.mockCounterEvents.find(([kind]) => kind === 'transaction')), ['transaction', 'casa']);
-      await page.evaluate(() => { window.casaOk = false; });
-      // Fuerza el siguiente sondeo, aunque Chromium ralentice los temporizadores del iframe.
-      await page.clock.runFor(1000);
-      await matchText(frame, '#status', 'Sin sesión');
-      assert.equal(await card.count(), 0);
-      assert.deepEqual(await page.evaluate(() => window.mockCounterEvents.at(-1)), ['stop']);
-    } else {
-      await matchText(card, '.natas-status', 'Sin sesión de Firebase');
-      assert.ok(await card.getByRole('button', { name: '¡Natas para todos!' }).isDisabled());
-      assert.equal(await card.getByRole('link', { name: 'Abrir Lisboa fuera de Casa' }).isVisible(), true);
-    }
-    assert.equal(await frame.locator('html').evaluate(() => !!window.mockCounterEvents), false);
-  }
+  assert.deepEqual(calls, ['viajes', 'viajes', 'viajes']);
+  assert.deepEqual(removedRequests, []);
 });
 
 test('móvil: Casa heredada abre la guía privada sin Google y limpia la vista al perder la sesión', async t => {
@@ -972,7 +790,7 @@ test('ambas rutas: navegación vecina, historial, centrado y preferencia de movi
 
 test('secciones presentes, anclas estables y timeline legible con horas, actividad y dirección', async t => {
   const { page } = await mobile(t, { sharedDoc: doc(trip('lisboa', 'Lisboa ficticia', {
-    activa: true, extras: { natas: true, utiles: true }, util: { entradas_app: true },
+    activa: true, extras: { utiles: true }, util: { entradas_app: true },
     dias: [{ fecha: date, tiempo: 'Cielo de prueba', horarios: [{ hora: '08:00', actividad: 'Paseo' }] }],
     vuelos: [{ codigo: 'ZZ42', salida: { aeropuerto: 'AAA', hora: '06:00' }, llegada: { aeropuerto: 'BBB', hora: '07:00' } }],
     reservas: [{ tipo: 'hotel', nombre: 'Hotel ficticio' }, { tipo: 'parking', ubicacion: 'Parking ficticio' },
@@ -984,7 +802,7 @@ test('secciones presentes, anclas estables y timeline legible con horas, activid
     await page.goto(dayUrl(route, date));
     await matchText(page, 'header .day-weather', 'Cielo de prueba');
     assert.deepEqual(await nav.getByRole('link').evaluateAll(nodes => nodes.map(node => node.hash)),
-      ['#natas', '#dias', '#vuelos', '#hotel', '#parking', '#reservas', '#util']);
+      ['#dias', '#vuelos', '#hotel', '#parking', '#reservas', '#util']);
     for (const width of [320, 393, 1024]) {
       await page.setViewportSize({ width, height: 900 });
       assert.ok(await nav.getByRole('link').evaluateAll(nodes => nodes.every(node => {
@@ -1035,8 +853,8 @@ test('ciudades solo en tira multiciudad, con etiquetas seguras en ficha común y
     assert.deepEqual(await picker.locator('.day-city').allTextContents(), ['Villa de Papel', 'Lago Verde', 'Bahía Azul', 'Puerto de Papel']);
     assert.equal(await picker.getByRole('button', { name: /Llegada · Villa de Papel/u }).count(), 1);
     assert.doesNotMatch(await picker.innerText(), /Descartada|QWERTY|@/u);
-    for (const asset of ['app.mjs', 'logic.mjs', 'ficha.css', 'natas.mjs']) {
-      assert.equal(requests.find(url => url.pathname === `${generic}${asset}`)?.searchParams.get('v'), '20261227a');
+    for (const asset of ['app.mjs', 'logic.mjs', 'ficha.css']) {
+      assert.equal(requests.find(url => url.pathname === `${generic}${asset}`)?.searchParams.get('v'), '20261229b');
     }
   }
   for (const [id, layout] of [['una-ciudad', 'strip'], ['cuadricula', 'grid']]) {
