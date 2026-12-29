@@ -4,7 +4,7 @@ Desactivados de serie. Fusionar esta PR no instala ni activa nada. No publicar e
 
 ## Comprobación del gateway
 
-En el gateway existente (Hermes `e84079c3952`), `hermes_cli/plugins_context.py` expone `register_platform_handler("telegram", factory)`. En `plugins/platforms/telegram/adapter.py`, el adaptador conecta la factoría a su `Application` antes del capturador genérico de callbacks; el polling existente ya consume `callback_query`. Es la API nativa documentada en [Register native platform handlers](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins#register-native-platform-handlers-any-platform). Se usa esta API por ser la disponible en esa instalación (API heredada en la documentación actual). No hay turno de IA, segundo receptor, webhook, parche al gateway ni nuevo cron.
+En el gateway de Hermes existente, `hermes_cli/plugins_context.py` expone `register_platform_handler("telegram", factory)`. En `plugins/platforms/telegram/adapter.py`, el adaptador conecta la factoría a su `Application` antes del capturador genérico de callbacks; el polling existente ya consume `callback_query`. Es la API nativa documentada en [Register native platform handlers](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins#register-native-platform-handlers-any-platform). Se usa esta API por ser la disponible en esa instalación (API heredada en la documentación actual). No hay turno de IA, segundo receptor, webhook, parche al gateway ni nuevo cron.
 
 ## Recorrido del aviso, revisado en solo lectura
 

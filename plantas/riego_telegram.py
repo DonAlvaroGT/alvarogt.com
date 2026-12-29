@@ -511,7 +511,7 @@ def make_callback(cfg, store, markup, write=water, clock=lambda: datetime.now(ti
 
 
 def register(ctx):
-    """API nativa de Hermes, verificada en e84079c3952; no pasa mensajes al agente."""
+    """API nativa de Hermes; no pasa mensajes al agente."""
     root = home()
     cfg = config(root)
     if cfg is None:
