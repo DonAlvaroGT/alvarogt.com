@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
-import io
 import json
 import logging
 import os
@@ -14,11 +12,14 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from contextlib import closing, redirect_stdout
+from collections import Counter
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from enum import Enum
 from html import escape
 from pathlib import Path
+from types import ModuleType
 
 PREFIX = "p_riego:"
 ID = r"[A-Za-z0-9_-]+"
@@ -89,41 +90,94 @@ def archived(fields):
     return not isinstance(value, dict) or value.get("booleanValue") is not False
 
 
+@dataclass(frozen=True)
+class Reminder:
+    plant: str | None
+    name: str
+    phrase: str
+    archived: bool
+
+
+def document_id(resource):
+    if not isinstance(resource, str):
+        return None
+    parent, _, plant = resource.rpartition("/")
+    if parent == BASE.split("/v1/", 1)[1]:
+        return plant
+    return None
+
+
+def prepared_notice(original, today, *, prueba=False):
+    """Recorrido preparado de main; cada frase nace junto a su documento."""
+    summer = original.usa_verano(today, original.max_madrid_hoy(today))
+    reminders, upcoming = [], []
+    for doc in original.load_plantas():
+        name = str(original.field(doc, "nombre") or "").strip() or "planta"
+        last = original.parse_ts(original.field(doc, "ultimo_riego"))
+        interval = original.field(doc, "riego_verano_dias" if summer else "riego_invierno_dias")
+        try:
+            interval = int(interval)
+        except (TypeError, ValueError):
+            interval = 0
+        if not last or interval < 1:
+            upcoming.append(f"{name}: sin fecha de riego")
+            continue
+        last_day = last.astimezone(original.TZ).date()
+        next_day = original.add_days(last_day, interval)
+        left = (next_day - today).days
+        upcoming.append(f"{name}: último {last_day.isoformat()}, próximo {next_day.isoformat()}")
+        if left in original.VENTANA:
+            reminders.append(Reminder(document_id(doc.get("name")), name, original.frase(left, name),
+                                      archived(doc.get("fields") or {})))
+
+    if not reminders and not prueba:
+        return "", reminders
+    lines = ["🌿 **Marge**", ""]
+    if not reminders:
+        lines.extend(["Prueba del aviso de riego (hoy no toca nadie en la ventana).", "", *upcoming, ""])
+    else:
+        lines.extend([*(entry.phrase for entry in reminders), ""])
+    lines.append(f"[Plantas]({original.URL_PLANTAS})")
+    return "\n".join(lines).rstrip() + "\n", reminders
+
+
+def identify(text, reminders):
+    if not reminders:
+        return {}
+    phrases = [entry.phrase for entry in reminders]
+    if (text.splitlines()[2:-2] != phrases or any(not item or len(item.splitlines()) != 1 for item in phrases)):
+        return {}
+    plants, seen = {}, set()
+    for position, entry in enumerate(reminders, 1):
+        plant = entry.plant
+        if plant is None or plant in seen or not entry.name or len(entry.name.splitlines()) != 1:
+            return {}
+        try:
+            button_data(plant)
+        except ValueError:
+            return {}
+        seen.add(plant)
+        if not entry.archived:
+            plants[plant] = {"name": entry.name, "done": False, "position": position}
+    # Si el mismo nombre aparece en varias frases, distingue por su posición en el aviso.
+    counts = Counter(entry.name for entry in reminders)
+    for entry in plants.values():
+        if counts[entry["name"]] == 1:
+            entry.pop("position")
+    return plants
+
+
+def read_original(script):
+    # No importar por ruta: el cargador podría escribir __pycache__ junto al original.
+    original = ModuleType("riego_aviso_local")
+    exec(compile(script.read_bytes(), str(script), "exec"), vars(original))
+    return original
+
+
 def notice(script):
-    """Ejecuta el cálculo original sin editar el archivo; observa qué doc emite cada frase."""
-    spec = importlib.util.spec_from_file_location("riego_aviso_local", script)
-    if spec is None or spec.loader is None:
-        raise ValueError("No se puede cargar el aviso original")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    original = vars(module)
-    load, phrase = original["load_plantas"], original["frase"]
-    plants = {}
-    current: dict = {}
-
-    def track_docs():
-        nonlocal current
-        for current in load():
-            yield current
-
-    def track_phrase(left, name):
-        if not archived(current.get("fields") or {}):
-            parent, _, plant = current.get("name", "").rpartition("/")
-            if parent == BASE.split("/v1/", 1)[1]:
-                try:
-                    button_data(plant)
-                except ValueError:
-                    LOG.warning("Aviso de riego: ID incompatible, sin botón para esa planta")
-                else:
-                    plants[plant] = {"name": name, "done": False}
-        return phrase(left, name)
-
-    original.update(load_plantas=track_docs, frase=track_phrase)
-    output = io.StringIO()
-    with redirect_stdout(output):
-        if original["main"]() != 0:
-            raise RuntimeError("Ha fallado el aviso original")
-    return output.getvalue(), plants
+    original = read_original(script)
+    text, reminders = prepared_notice(original, original.datetime.now(original.TZ).date())
+    return text, identify(text, reminders)
 
 
 def render_html(text, cfg):
@@ -140,9 +194,14 @@ def render_html(text, cfg):
     return msg
 
 
+def plant_label(entry):
+    position = f'{entry["position"]}. ' if "position" in entry else ""
+    return position + entry["name"][:60]
+
+
 def keyboard(plants):
     return {"inline_keyboard": [[{
-        "text": ("✓ Regada: " if entry["done"] else "💧 Regada: ") + entry["name"][:60],
+        "text": ("✓ Regada: " if entry["done"] else "💧 Regada: ") + plant_label(entry),
         "callback_data": button_data(plant),
     }] for plant, entry in plants.items()]}
 
@@ -154,29 +213,29 @@ class Store:
     def open(self):
         db = sqlite3.connect(self.path, timeout=3)
         try:
-            db.execute("""CREATE TABLE IF NOT EXISTS avisos (
-                bot INTEGER, chat INTEGER, msg INTEGER, sent INTEGER, plants TEXT NOT NULL,
+            db.execute("""CREATE TABLE IF NOT EXISTS avisos_v2 (
+                bot INTEGER, chat INTEGER, msg INTEGER, sent INTEGER, plants TEXT NOT NULL, text TEXT NOT NULL,
                 PRIMARY KEY (bot, chat, msg))""")
         except BaseException:
             db.close()
             raise
         return db
 
-    def put(self, key, sent, plants):
+    def put(self, key, sent, plants, text):
         with closing(self.open()) as db, db:
-            db.execute("DELETE FROM avisos WHERE sent < ?", (sent - MAX_AGE,))
-            db.execute("INSERT INTO avisos VALUES (?, ?, ?, ?, ?)", (*key, sent, json.dumps(plants)))
+            db.execute("DELETE FROM avisos_v2 WHERE sent < ?", (sent - MAX_AGE - 86400,))
+            db.execute("INSERT INTO avisos_v2 VALUES (?, ?, ?, ?, ?, ?)", (*key, sent, json.dumps(plants), text))
 
-    def get(self, key, now):
+    def get(self, key, now, *, allow_expired=False):
         with closing(self.open()) as db:
-            row = db.execute("SELECT sent, plants FROM avisos WHERE bot=? AND chat=? AND msg=?", key).fetchone()
-        if row and 0 <= now - row[0] <= MAX_AGE:
-            return datetime.fromtimestamp(row[0], timezone.utc), json.loads(row[1])
+            row = db.execute("SELECT sent, plants, text FROM avisos_v2 WHERE bot=? AND chat=? AND msg=?", key).fetchone()
+        if row and (allow_expired or 0 <= now - row[0] <= MAX_AGE):
+            return datetime.fromtimestamp(row[0], timezone.utc), json.loads(row[1]), row[2]
         return None
 
     def mark(self, key, plants):
         with closing(self.open()) as db, db:
-            if db.execute("UPDATE avisos SET plants=? WHERE bot=? AND chat=? AND msg=?",
+            if db.execute("UPDATE avisos_v2 SET plants=? WHERE bot=? AND chat=? AND msg=?",
                           (json.dumps(plants), *key)).rowcount != 1:
                 raise RuntimeError("El aviso ya no está en el registro local")
 
@@ -246,8 +305,25 @@ def timestamp(value):
     return datetime.fromisoformat(f"{base}.{micros}{'+00:00' if zone == 'Z' else zone}")
 
 
+class Outcome(Enum):
+    CONFIRMED = "Riego anotado."
+    ALREADY = "Ya se regó después del aviso."
+    MISSING = "La planta ya no existe o está archivada."
+    FAILURE = "No se pudo confirmar el riego. Vuelve a pulsar."
+    UNKNOWN = "Aviso caducado o desconocido."
+    DENIED = "Botón no disponible."
+
+
 def water(plant, sent, *, api=request, token=google_token, clock=lambda: datetime.now(timezone.utc)):
-    """Devuelve True solo ante un PATCH confirmado; nunca crea documentos."""
+    """Registra como máximo un riego por planta tras el aviso; nunca crea documentos."""
+    try:
+        return _water(plant, sent, api, token, clock)
+    except Exception as err:
+        LOG.warning("No se pudo confirmar el riego (%s)", type(err).__name__)
+        return Outcome.FAILURE
+
+
+def _water(plant, sent, api, token, clock):
     button_data(plant)
     url = f"{BASE}/{plant}"
     headers = {"Authorization": "Bearer " + token()}
@@ -256,23 +332,23 @@ def water(plant, sent, *, api=request, token=google_token, clock=lambda: datetim
             doc = api("GET", url, headers=headers)
         except HTTPError as err:
             if err.code == 404:
-                return False
+                return Outcome.MISSING
             raise
         if doc["name"] != url.split("/v1/", 1)[1]:
             raise ValueError("Documento inesperado")
         fields = doc.get("fields", {})
         if archived(fields):
-            return False
+            return Outcome.MISSING
         history = fields.get("historial", {"arrayValue": {}})["arrayValue"].get("values", [])
         last = fields.get("ultimo_riego", {"nullValue": None})
         dates = [timestamp(item["timestampValue"]) for item in history]
         if last != {"nullValue": None}:
             dates.append(timestamp(last["timestampValue"]))
         if any(ts >= sent for ts in dates):
-            return False
+            return Outcome.ALREADY
         now = clock()
         if now <= sent:
-            return False
+            return Outcome.FAILURE
         value = {"timestampValue": now.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")}
         mask = urllib.parse.urlencode([("updateMask.fieldPaths", "ultimo_riego"),
                                        ("updateMask.fieldPaths", "historial"),
@@ -285,7 +361,7 @@ def water(plant, sent, *, api=request, token=google_token, clock=lambda: datetim
             result = api("PATCH", f"{url}?{mask}", body, headers=headers)
         except HTTPError as err:
             if err.code == 404:
-                return False
+                return Outcome.MISSING
             if err.code in (409, 412) or err.status in ("FAILED_PRECONDITION", "ABORTED"):
                 continue
             raise
@@ -293,8 +369,8 @@ def water(plant, sent, *, api=request, token=google_token, clock=lambda: datetim
                 or timestamp(result["fields"]["ultimo_riego"]["timestampValue"]) != now
                 or timestamp(result["fields"]["historial"]["arrayValue"]["values"][-1]["timestampValue"]) != now):
             raise ValueError("Firestore no ha confirmado el riego")
-        return True
-    return False
+        return Outcome.CONFIRMED
+    return Outcome.FAILURE
 
 
 def send_notice(text, plants, cfg, store, api=request):
@@ -305,58 +381,131 @@ def send_notice(text, plants, cfg, store, api=request):
         return result["result"]
 
     # Primero el texto; no hay botones utilizables hasta conocer la identidad real del aviso.
-    msg = telegram("sendMessage", {"chat_id": cfg.chat, "text": render_html(text, cfg), "parse_mode": "HTML",
+    html = render_html(text, cfg)
+    msg = telegram("sendMessage", {"chat_id": cfg.chat, "text": html, "parse_mode": "HTML",
                                    "disable_notification": not cfg.notify, "link_preview_options": {"is_disabled": True}})
     if msg["chat"]["id"] != cfg.chat or msg["from"]["id"] != cfg.bot:
         raise ValueError("Telegram devolvió otro bot o chat")
     key = (cfg.bot, cfg.chat, msg["message_id"])
-    store.put(key, msg["date"], plants)
+    if type(key[2]) is not int or key[2] <= 0 or type(msg["date"]) is not int or msg["date"] <= 0:
+        raise ValueError("Telegram devolvió un aviso no utilizable")
+    store.put(key, msg["date"], plants, html)
     telegram("editMessageReplyMarkup", {"chat_id": cfg.chat, "message_id": key[2], "reply_markup": keyboard(plants)})
 
 
-def make_callback(cfg, store, markup, write=water, clock=lambda: datetime.now(timezone.utc), enabled=lambda: True):
-    lock = asyncio.Lock()  # serializa escritura y edición, incluidas las pulsaciones en botones distintos
+def make_callback(cfg, store, markup, write=water, clock=lambda: datetime.now(timezone.utc),
+                  enabled=lambda: True, deadline=1.5):
+    # Un mismo mensaje siempre usa el mismo candado; otros pueden avanzar en paralelo.
+    locks = [asyncio.Lock() for _ in range(32)]
+
+    async def lookup(key, msg, plant):
+        if not await asyncio.to_thread(enabled):
+            return Outcome.DENIED
+        row = await asyncio.to_thread(store.get, key, clock().timestamp())
+        if not row or msg.date != row[0] or plant not in row[1]:
+            return Outcome.UNKNOWN
+        return row
+
+    async def process(q, msg, key, plant, result, provisional):
+        async with locks[key[2] % len(locks)]:
+            # Releer bajo el candado antes de actuar; nunca editar desde la foto de la pulsación.
+            now = clock().timestamp()
+            try:
+                row = await asyncio.to_thread(store.get, key, now, allow_expired=True)
+            except Exception as err:
+                LOG.warning("Error local al releer el aviso (%s)", type(err).__name__)
+                result.set_result(Outcome.FAILURE)
+                return
+            if not row or msg.date != row[0] or plant not in row[1]:
+                result.set_result(Outcome.UNKNOWN)
+                return
+            sent, plants, text = row
+            entry = plants[plant]
+            try:
+                if not await asyncio.to_thread(enabled):
+                    outcome = Outcome.DENIED
+                elif not 0 <= clock().timestamp() - sent.timestamp() <= MAX_AGE:
+                    outcome = Outcome.UNKNOWN
+                else:
+                    outcome = (Outcome.ALREADY if entry["done"] else
+                               await asyncio.to_thread(write, plant, sent))
+                    if not isinstance(outcome, Outcome):
+                        outcome = Outcome.FAILURE
+            except Exception as err:
+                LOG.warning("Error local al procesar el riego (%s)", type(err).__name__)
+                outcome = Outcome.FAILURE
+
+            result.set_result(outcome)
+            late = await provisional
+            changed = outcome in (Outcome.CONFIRMED, Outcome.ALREADY)
+            if changed:
+                entry["done"] = True
+            edit_text = late or "status" in entry
+            if edit_text:
+                entry["status"] = outcome.value
+            if not (edit_text or changed):
+                return
+            try:
+                await asyncio.to_thread(store.mark, key, plants)
+                keys = markup(keyboard(plants))
+                if edit_text:
+                    statuses = [f'{escape(plant_label(item))}: {escape(item["status"])}'
+                                for item in plants.values() if "status" in item]
+                    await q.edit_message_text(text=text + "\n\n" + "\n".join(statuses), parse_mode="HTML",
+                                              reply_markup=keys, disable_web_page_preview=True)
+                else:
+                    await q.edit_message_reply_markup(reply_markup=keys)
+            except Exception as err:
+                # El estado se guarda antes de editar: otra pulsación no repite un riego confirmado.
+                LOG.warning("No se pudo reflejar el riego en el aviso (%s)", type(err).__name__)
 
     async def on_button(update, context):
         q = update.callback_query
         data, msg = getattr(q, "data", None), getattr(q, "message", None)
+        mid = getattr(msg, "message_id", None)
         match = PATTERN.fullmatch(data) if isinstance(data, str) else None
-        allowed = (isinstance(data, str) and match and len(data.encode("utf-8")) <= 64
+        allowed = (match is not None and len(data) <= 64
                    and getattr(getattr(q, "from_user", None), "id", None) in cfg.users
                    and getattr(getattr(msg, "chat", None), "id", None) == cfg.chat
                    and getattr(getattr(msg, "from_user", None), "id", None) == cfg.bot
+                   and type(mid) is int and mid > 0 and isinstance(getattr(msg, "date", None), datetime)
                    and not getattr(q, "inline_message_id", None))
+        answer, task, provisional, late = Outcome.DENIED.value, None, None, False
+        loop = asyncio.get_running_loop()
+        end = loop.time() + deadline
+        if allowed:
+            plant = match[1]
+            key = (cfg.bot, cfg.chat, mid)
+            try:
+                # Sin identidad local validada no se toca ni Firestore ni el mensaje.
+                row = await asyncio.wait_for(lookup(key, msg, plant), deadline)
+            except Exception as err:
+                LOG.warning("No se pudo validar el aviso de riego (%s)", type(err).__name__)
+                row = Outcome.FAILURE
+            if isinstance(row, Outcome):
+                answer = row.value
+            else:
+                result, provisional = loop.create_future(), loop.create_future()
+                task = asyncio.create_task(process(q, msg, key, plant, result, provisional))
+                try:
+                    outcome = await asyncio.wait_for(asyncio.shield(result), max(0, end - loop.time()))
+                    answer = outcome.value
+                except asyncio.TimeoutError:
+                    late = True
+                    answer = "Comprobando el riego… El resultado saldrá en este aviso."
+                except asyncio.CancelledError:
+                    provisional.set_result(True)
+                    raise
         try:
-            await q.answer(text="Comprobando el riego…" if allowed else "Botón no disponible.")
+            await asyncio.wait_for(q.answer(text=answer), 1.0)
         except Exception as err:
             LOG.warning("No se pudo responder a la pulsación de riego (%s)", type(err).__name__)
-            return
-        if not allowed or msg is None or match is None:
-            return
-        plant = match[1]
-        key = (cfg.bot, cfg.chat, msg.message_id)
-        try:
-            async with lock:
-                if not enabled():
-                    return
-                notice_row = await asyncio.to_thread(store.get, key, clock().timestamp())
-                if not notice_row:
-                    return
-                sent, plants = notice_row
-                if plant not in plants or msg.date != sent:
-                    return
-                if not plants[plant]["done"]:
-                    if not await asyncio.to_thread(write, plant, sent):
-                        return
-                    plants[plant]["done"] = True
-                    await asyncio.to_thread(store.mark, key, plants)
-                try:
-                    await q.edit_message_reply_markup(reply_markup=markup(keyboard(plants)))
-                except Exception as err:
-                    # No se vuelve a escribir en Firestore si el usuario reintenta la edición.
-                    LOG.warning("Riego confirmado, no se pudo editar el botón (%s)", type(err).__name__)
-        except Exception as err:
-            LOG.warning("No se pudo procesar la pulsación de riego (%s)", type(err).__name__)
+            late = True
+        finally:
+            if provisional is not None:
+                provisional.set_result(late)
+        if task is not None:
+            await task
 
     return on_button
 
@@ -376,7 +525,7 @@ def register(ctx):
             return
         store = Store(cfg.state)
         callback = make_callback(cfg, store, InlineKeyboardMarkup.de_json, enabled=lambda: config(root) == cfg)
-        application.add_handler(CallbackQueryHandler(callback, pattern=re.compile(rf"\A{PREFIX}")))
+        application.add_handler(CallbackQueryHandler(callback, pattern=re.compile(rf"\A{PREFIX}"), block=False))
         store.announce_gateway(cfg)
 
     ctx.register_platform_handler("telegram", wire)
@@ -409,6 +558,15 @@ def main(root=None, api=request):
     check_route(root, cfg)
     store = Store(cfg.state)
     if not store.wired(cfg):
+        sys.stdout.write(text)
+        return
+    # Reserva espacio en el propio mensaje para un resultado por botón (peor caso).
+    try:
+        html = render_html(text, cfg)
+    except ValueError:
+        sys.stdout.write(text)
+        return
+    if len(html.encode("utf-16-le")) // 2 + 145 * len(plants) > 4000:
         sys.stdout.write(text)
         return
     send_notice(text, plants, cfg, store, api)
