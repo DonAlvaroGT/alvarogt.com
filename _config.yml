@@ -49,6 +49,10 @@ exclude:
   - plantas/test_plantas.py
   - plantas/test_plantas.mjs
   - plantas/seed_planta.py
+  - plantas/riego_telegram.py
+  - plantas/test_riego_telegram.py
+  - plantas/riego_telegram_plugin
+  - plantas/RIEGO_TELEGRAM.md
   - mapa/test_mapa.py
   - mapa/test_mapa.mjs
   - plantas/seed_tareas.py
