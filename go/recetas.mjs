@@ -55,9 +55,14 @@ export function resumenPlanificado(plans, id, today) {
 }
 
 export function planificarFecha(date, id, slot) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !validId(id) || !Object.hasOwn(slots,slot)) return null;
+  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date.startsWith('0000') ||
+      typeof id !== 'string' || !validId(id) || typeof slot !== 'string' || !Object.hasOwn(slots,slot)) return null;
+  const day = new Date(date + 'T00:00:00Z');
+  if (Number.isNaN(day.getTime()) || !day.toISOString().startsWith(date + 'T')) return null;
   return {key:date + '~' + slot + '~' + id, plan:{date,id,slot}};
 }
+
+const planFields = ({date,id,slot}) => ({date:{stringValue:date},recipeId:{stringValue:id},slot:{stringValue:slot}});
 
 export function enlacesDelDia(plans, recipes, date) {
   const links = [];
@@ -182,7 +187,8 @@ export function recetario({token, project, bucket, today}) {
   let generation = 0, active = false, recipes = new Map(), plans = new Map();
   let loaded = false, failed = false, planState = 'loading';
   const action = (text, click) => Object.assign(el('button', text), {type:'button', onclick:click});
-  let recipeView = null, checkedRoute, checked = new Set();
+  let recipeView = null, moveEditor = null, checkedRoute, checked = new Set();
+  const removing = new Set();
   function group(className, ...children) {
     const box = el('div','');
     box.className = className;
@@ -190,15 +196,15 @@ export function recetario({token, project, bucket, today}) {
     return box;
   }
 
+  const documentsPath = () => 'projects/' + encodeURIComponent(project()) + '/databases/(default)/documents';
   async function request(path, options = {}) {
     const epoch = generation;
     const credential = await token();
     if (!active || generation !== epoch || !credential) throw Error('sesión');
-    const root = 'https://firestore.googleapis.com/v1/projects/' +
-      encodeURIComponent(project()) + '/databases/(default)/documents/';
-    const response = await fetch(root + path, {...options, cache:'no-store',
+    const root = 'https://firestore.googleapis.com/v1/' + documentsPath();
+    const response = await fetch(root + (path.startsWith(':') ? path : '/' + path), {...options, cache:'no-store',
       headers:{Authorization:'Bearer ' + credential, 'Content-Type':'application/json'}});
-    if (!response.ok) throw Error('acceso');
+    if (!response.ok) throw Error('acceso',{cause:response});
     return response.json();
   }
 
@@ -220,35 +226,147 @@ export function recetario({token, project, bucket, today}) {
     return a;
   }
 
-  function renderDays() {
+  function planControls(initialDate, initialSlot) {
+    const label = el('label','Fecha');
+    const date = el('input','');
+    date.type = 'date';
+    date.value = initialDate;
+    label.append(date);
+    const shortcuts = group('receta-acciones', ...['Hoy','Mañana','Pasado'].map((name, offset) =>
+      action(name, () => { date.value = addDaysYmd(today(),offset) || ''; })));
+    shortcuts.setAttribute('role','group');
+    shortcuts.setAttribute('aria-label','Fechas rápidas');
+    const slotLabel = el('label','Turno');
+    const slot = el('select','');
+    for (const [value,name] of Object.entries(slots)) slot.append(new Option(name,value));
+    if (Object.hasOwn(slots,initialSlot)) slot.value = initialSlot;
+    slotLabel.append(slot);
+    return {date, slot, shortcuts, fields:group('receta-campos',label,slotLabel)};
+  }
+
+  function beginMove(key, id, label) {
+    if (moveEditor?.saving || removing.has(key)) return;
+    const source = plans.get(key);
+    if (!source) return;
+    const epoch = generation;
+    const {date,slot,shortcuts,fields} = planControls(source.date,source.slot);
+    const needsSlot = !Object.hasOwn(slots,source.slot);
+    if (needsSlot) {
+      slot.prepend(new Option('Elige turno',''));
+      slot.value = '';
+    }
+    const form = el('form','');
+    form.className = 'mover-plan';
+    form.setAttribute('aria-label','Mover ' + recipes.get(id).title + ' · ' + label);
+    const editor = {key, form, saving:false};
+    const status = el('p','');
+    status.setAttribute('role','status');
+    const save = el('button','Guardar');
+    const cancel = action('Cancelar', () => {
+      if (moveEditor !== editor || editor.saving) return;
+      moveEditor = null;
+      renderDays(key);
+    });
+    form.append(fields, shortcuts, group('receta-acciones',save,cancel), status);
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (epoch !== generation || moveEditor !== editor || editor.saving) return;
+      if (needsSlot && !Object.hasOwn(slots,slot.value)) {
+        status.textContent = 'Elige un turno.';
+        slot.focus();
+        return;
+      }
+      const target = planificarFecha(date.value,id,slot.value);
+      if (!target) { status.textContent = 'Elige una fecha y un turno válidos.'; return; }
+      if (target.key === key || (target.plan.date === source.date && target.plan.slot === source.slot)) {
+        status.textContent = 'El plato ya está en esa fecha y turno.';
+        return;
+      }
+      const occupied = 'Ese destino ya tiene el mismo plato.';
+      if (plans.has(target.key)) { status.textContent = occupied; return; }
+      const controls = form.querySelectorAll('button,input,select');
+      editor.saving = true;
+      controls.forEach(control => { control.disabled = true; });
+      renderDays();
+      status.textContent = 'Moviendo…';
+      try {
+        const path = documentsPath() + '/go_recipe_plans/';
+        await request(':commit', {method:'POST', body:JSON.stringify({writes:[
+          {update:{name:path + target.key, fields:planFields(target.plan)}, currentDocument:{exists:false}},
+          {delete:path + key, currentDocument:{exists:true}}
+        ]})});
+        if (epoch !== generation) return;
+        plans.delete(key);
+        plans.set(target.key,target.plan);
+        moveEditor = null;
+        refreshPlans();
+      } catch (error) {
+        if (epoch !== generation) return;
+        const body = await error?.cause?.json().catch(() => null);
+        if (epoch !== generation) return;
+        let collision = body?.error?.status === 'ALREADY_EXISTS';
+        if (!collision && body?.error?.status === 'FAILED_PRECONDITION') {
+          // La precondición también puede fallar si otro cliente quitó el origen.
+          collision = await request('go_recipe_plans/' + encodeURIComponent(target.key)).then(() => true, () => false);
+        }
+        if (epoch !== generation) return;
+        editor.saving = false;
+        controls.forEach(control => { control.disabled = false; });
+        renderDays();
+        status.textContent = collision ? occupied : 'No se pudo mover el plato. Vuelve a intentarlo.';
+        if (save.isConnected && !days.hidden) save.focus();
+      }
+    };
+    moveEditor = editor;
+    renderDays();
+    date.focus();
+  }
+
+  function renderDays(focusMoveKey) {
     days.querySelectorAll('.recetas-dia').forEach(node => node.remove());
     if (!active) return;
+    let focusMove;
     for (const card of days.querySelectorAll('article[data-date]')) {
       const links = el('div', '');
       links.className = 'recetas-dia';
       if (planState === 'error') links.append(planWarning());
       for (const {key,id,href,label} of enlacesDelDia(plans,recipes,card.dataset.date)) {
-        const row = el('div','');
-        row.append(el('strong',label));
         const remove = action('Quitar', async () => {
+          if (removing.has(key) || moveEditor?.key === key) return;
           const epoch = generation;
+          removing.add(key);
           remove.disabled = true;
+          move.disabled = true;
           try {
             await request('go_recipe_plans/' + encodeURIComponent(key), {method:'DELETE'});
             if (epoch !== generation) return;
+            removing.delete(key);
             plans.delete(key);
             refreshPlans();
           } catch {
+            if (epoch !== generation) return;
+            removing.delete(key);
+            if (!remove.isConnected) renderDays();
             remove.disabled = false;
+            move.disabled = !!moveEditor?.saving;
             remove.textContent = 'Reintentar quitar';
           }
         });
-        remove.setAttribute('aria-label', 'Quitar ' + recipes.get(id).title + ' · ' + label);
-        row.append(link(id,href), remove);
-        links.append(row);
+        const move = action('Mover', () => beginMove(key,id,label));
+        const description = recipes.get(id).title + ' · ' + label;
+        remove.setAttribute('aria-label','Quitar ' + description);
+        move.setAttribute('aria-label','Mover ' + description);
+        const editing = moveEditor?.key === key;
+        move.setAttribute('aria-expanded',String(editing));
+        remove.disabled = removing.has(key) || editing;
+        move.disabled = removing.has(key) || editing || !!moveEditor?.saving;
+        links.append(group('receta-dia-fila',el('strong',label),link(id,href),remove,move));
+        if (editing) links.append(moveEditor.form);
+        if (focusMoveKey === key) focusMove = move;
       }
       if (links.childElementCount) card.append(links);
     }
+    focusMove?.focus();
   }
 
   function planWarning() {
@@ -518,19 +636,7 @@ export function recetario({token, project, bucket, today}) {
         });
         const planBox = el('section','');
         planBox.className = 'receta-bloque';
-        const label = el('label','Fecha');
-        const date = el('input','');
-        date.type = 'date';
-        date.value = today();
-        label.append(date);
-        const shortcuts = group('receta-acciones', ...['Hoy','Mañana','Pasado'].map((name, offset) =>
-          action(name, () => { date.value = addDaysYmd(today(),offset) || ''; })));
-        shortcuts.setAttribute('role','group');
-        shortcuts.setAttribute('aria-label','Fechas rápidas');
-        const slotLabel = el('label','Turno');
-        const slot = el('select','');
-        for (const [value, name] of Object.entries(slots)) slot.append(new Option(name, value));
-        slotLabel.append(slot);
+        const {date,slot,shortcuts,fields} = planControls(today());
         const status = el('p','');
         status.setAttribute('role','status');
         add = action('Añadir a una fecha', async () => {
@@ -541,7 +647,7 @@ export function recetario({token, project, bucket, today}) {
           try {
             const {key,plan} = assignment;
             await request('go_recipe_plans/' + key, {method:'PATCH',
-              body:JSON.stringify({fields:{date:{stringValue:selected},recipeId:{stringValue:id},slot:{stringValue:plan.slot}}})});
+              body:JSON.stringify({fields:planFields(plan)})});
             if (epoch !== generation) return;
             plans.set(key,plan);
             status.textContent = 'Añadida al ' + selected + '.';
@@ -551,7 +657,7 @@ export function recetario({token, project, bucket, today}) {
             if (epoch === generation) refreshPlans();
           }
         });
-        planBox.append(el('h3','Planificar'), shortcuts, group('receta-campos',label,slotLabel), add, status);
+        planBox.append(el('h3','Planificar'), shortcuts, fields, add, status);
         detail.append(planBox,group('receta-acciones',edit,archive));
         recipeView.refresh();
       } else panel.append(el('p','Receta no disponible.'));
@@ -586,6 +692,8 @@ export function recetario({token, project, bucket, today}) {
       planState = 'loading';
       recipes.clear();
       plans.clear();
+      moveEditor = null;
+      removing.clear();
       button.hidden = true;
       renderDays();
       render();

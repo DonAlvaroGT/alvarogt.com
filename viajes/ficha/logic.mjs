@@ -1,6 +1,6 @@
 import { esPrivado } from '../logic.mjs?v=20261221';
 import { CASA_TRAVEL_DOC, TRAVEL_DOC } from '../access.mjs?v=20261221';
-import { civilInstant, localDate, MADRID, sortSchedule, timeZone } from './clock.mjs?v=20261221f';
+import { civilInstant, clockText, localDate, MADRID, sortSchedule, timeZone } from './clock.mjs?v=20261221f';
 
 const kinds = new Map([
   ['llegada', 'Llegada'], ['vuelta', 'Vuelta'], ['visita', 'Visita'], ['estancia', 'Estancia'],
@@ -470,6 +470,32 @@ export function selectDay(trip, search, now = new Date(), pathname = '/viajes/fi
   const manual = requested ? itinerary(trip, requested).activo : null;
   const { dentro, activo } = itinerary(trip, hoy);
   return { hoy, dentro, manual: !!manual, dia: manual ?? activo ?? trip.dias[0] ?? null };
+}
+
+// Solo la ficha ya proyectada y los detalles de esa misma fecha.
+export function eventosDia(data, { fecha, horarios = [] }, { reservas, vuelos }) {
+  if (!validDate(fecha)) return [];
+  const tz = timeZone(data.tz), eventos = [];
+  function addCivil(titulo, hora, zona = null) {
+    const instante = civilInstant(zona === 'hora de Madrid' ? MADRID : tz, fecha, time(hora));
+    if (instante) eventos.push({ titulo, hora, zona, instante });
+  }
+  for (const { actividad, hora, zona } of horarios) addCivil(actividad, hora, zona);
+  for (const { tipo, nombre, hora } of reservas) addCivil(`${tipo} · ${nombre}`, hora);
+  for (const { codigo, salida, tz_origen } of vuelos) {
+    const instante = isoInstant(salida);
+    if (!instante) continue;
+    const origen = timeZone(tz_origen, null);
+    eventos.push({ titulo: `Salida del vuelo ${codigo}`, instante,
+      hora: origen ? clockText(origen, new Date(instante)) : instante.slice(11, 16),
+      zona: origen ?? (instante.endsWith('Z') ? 'UTC' : `UTC${instante.slice(-6)}`) });
+  }
+  // El orden estable conserva horarios, reservas y vuelos en los empates.
+  return eventos.sort((a, b) => Date.parse(a.instante) - Date.parse(b.instante));
+}
+
+export function proximoEvento(eventos, now) {
+  return eventos.find(evento => Date.parse(evento.instante) > +now) ?? null;
 }
 
 export const dayPickerLayout = days => days.length > 4 ? 'strip' : 'grid';

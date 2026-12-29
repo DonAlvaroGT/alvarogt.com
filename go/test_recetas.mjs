@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buscarRecetas, enlacesDelDia, filtrosRecetas, lineasReceta, mostrarRecetario,
-  planificarFecha, resumenPlanificado, textoReceta} from './recetas.mjs?v=20261222a';
+  planificarFecha, resumenPlanificado, textoReceta} from './recetas.mjs?v=20261229b';
 
 const recipes = new Map([['demo',{title:'Sopa lunar'}],['old',{title:'Sopa antigua',archived:true}]]);
 const date = '2030-01-02';
@@ -64,6 +64,19 @@ test('quitar comida conserva cena y las referencias antiguas del día', () => {
   assert.deepEqual(enlacesDelDia(plans,recipes,date).map(x=>x.href),['#recetas/old','#recetas/demo']);
   assert.equal(planificarFecha(date,'demo','otro'),null);
   assert.equal(planificarFecha('','demo','cena'),null);
+});
+
+test('planificarFecha rechaza fechas imposibles, turnos e identificadores inválidos', () => {
+  for (const bad of ['2031-02-29','2030-04-31','2030-13-01','0000-01-01','10000-01-01',null]) {
+    assert.equal(planificarFecha(bad,'demo','comida'),null);
+  }
+  assert.equal(planificarFecha(date,'demo','toString'),null);
+  assert.equal(planificarFecha(date,'demo',['cena']),null);
+  assert.equal(planificarFecha(date,'demo/no','comida'),null);
+  assert.equal(planificarFecha(date,null,'comida'),null);
+  assert.deepEqual(planificarFecha('2032-02-29','demo','cena'),{
+    key:'2032-02-29~cena~demo',plan:{date:'2032-02-29',id:'demo',slot:'cena'}
+  });
 });
 
 test('cerrar sesión oculta catálogo y ficha incluso con un enlace directo', () => {
