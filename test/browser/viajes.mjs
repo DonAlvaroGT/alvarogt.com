@@ -552,7 +552,9 @@ test('Compartir hoy: enlace limpio, copia, scroll tras Google e historial manual
 });
 
 const natasDays = [{ fecha: date, plan: 'Paseo de prueba' }];
-const natasDoc = (natas = true) => doc(trip('lisboa', 'Lisboa ficticia', { activa: true, extras: { natas }, dias: natasDays }),
+const counterKeys = { p1: 'campo_1', p2: 'campo_2', p3: 'campo_3', p4: 'campo_4' };
+const natasDoc = (natas = true, claves_natas = counterKeys) => doc(
+  trip('lisboa', 'Lisboa ficticia', { activa: true, extras: { natas }, claves_natas, dias: natasDays }),
   trip('india', 'India ficticia', { activa: true, tema: 'india', extras: { natas: true }, dias: natasDays }),
   trip('otro', 'Otra ficha', { activa: true, tema: 'lisboa', extras: { natas: true }, dias: natasDays }));
 const natasCard = view => view.locator('[data-card="natas"]');
@@ -617,11 +619,11 @@ test('natas móvil: cuatro etiquetas genéricas, suelo cero y ronda en una trans
   const events = await page.evaluate(() => window.mockCounterEvents);
   assert.deepEqual(events.filter(([name]) => name === 'transaction'), Array(3).fill(['transaction', 'local']));
   assert.deepEqual(events.filter(([name]) => name === 'commit').map(([, next]) => next), [
-    { gusito: 1, nacho: 0, alvaro: 0, molletito: 0, updatedAt: 'mock-server-timestamp' },
-    { gusito: 0, nacho: 0, alvaro: 0, molletito: 0, updatedAt: 'mock-server-timestamp' },
-    { gusito: 1, nacho: 1, alvaro: 1, molletito: 1, updatedAt: 'mock-server-timestamp' }
+    { campo_1: 1, campo_2: 0, campo_3: 0, campo_4: 0, updatedAt: 'mock-server-timestamp' },
+    { campo_1: 0, campo_2: 0, campo_3: 0, campo_4: 0, updatedAt: 'mock-server-timestamp' },
+    { campo_1: 1, campo_2: 1, campo_3: 1, campo_4: 1, updatedAt: 'mock-server-timestamp' }
   ]);
-  await page.evaluate(() => window.mockCounterSnapshot({ gusito: 500, nacho: 1, alvaro: 1, molletito: 1 }));
+  await page.evaluate(() => window.mockCounterSnapshot({ campo_1: 500, campo_2: 1, campo_3: 1, campo_4: 1 }));
   await matchText(card, '.natas-total', 'Total: 503');
   assert.ok(await plus.isDisabled() && await all.isDisabled());
   await page.evaluate(() => { history.pushState(null, '', '?viaje=india'); dispatchEvent(new PopStateEvent('popstate')); });
@@ -635,8 +637,8 @@ test('natas móvil: etiquetas privadas tras entrar; las inválidas no salen en f
   const payload = natasDoc();
   const alias = 'W'.repeat(32);
   payload.viajes[0].ficha.etiquetas_natas = {
-    gusito: '  Brújula  ', nacho: '<img src=x onerror=alert(1)>', alvaro: alias,
-    molletito: 'Invisible\u202e', otra: 'Etiqueta ajena'
+    campo_1: '  Brújula  ', campo_2: '<img src=x onerror=alert(1)>', campo_3: alias,
+    campo_4: 'Invisible\u202e', otra: 'Etiqueta ajena'
   };
   const { page, calls } = await mobile(t, { role: 'guest', sharedDoc: payload });
   await page.setViewportSize({ width: 320, height: 900 });
@@ -657,10 +659,24 @@ test('natas móvil: etiquetas privadas tras entrar; las inválidas no salen en f
   await matchText(card, '.natas-total', 'Total: 1');
   const events = await page.evaluate(() => window.mockCounterEvents);
   assert.deepEqual(events.find(([kind]) => kind === 'commit')?.[1],
-    { gusito: 1, nacho: 0, alvaro: 0, molletito: 0, updatedAt: 'mock-server-timestamp' });
+    { campo_1: 1, campo_2: 0, campo_3: 0, campo_4: 0, updatedAt: 'mock-server-timestamp' });
   await page.getByRole('button', { name: 'Salir', exact: true }).click();
   await matchText(page, '#status', 'Sin sesión');
   assert.equal(await card.count(), 0);
+});
+
+test('natas móvil: sin mapa válido no abre Firestore ni muestra ceros ni permite escribir', async t => {
+  for (const keys of [null, { ...counterKeys, p2: counterKeys.p1 }]) {
+    const { page } = await mobile(t, { sharedDoc: natasDoc(true, keys) });
+    await page.goto(guide('lisboa'));
+    await matchText(page, '.day-content', 'Paseo de prueba');
+    const card = natasCard(page);
+    await matchText(card, '.natas-status', 'El contador está pendiente de configuración.');
+    assert.deepEqual(await card.locator('.natas-number').allTextContents(), ['—', '—', '—', '—']);
+    assert.equal(await card.locator('.natas-total').innerText(), '');
+    assert.equal(await card.locator('.natas-step:enabled, .natas-all:enabled').count(), 0);
+    assert.equal(await page.evaluate(() => !!window.mockCounterEvents), false);
+  }
 });
 
 test('natas móvil: sin bandera booleana ni en India u otra ficha, tampoco se conecta al SDK', async t => {
@@ -1036,7 +1052,7 @@ test('ciudades solo en tira multiciudad, con etiquetas seguras en ficha común y
     assert.equal(await picker.getByRole('button', { name: /Llegada · Villa de Papel/u }).count(), 1);
     assert.doesNotMatch(await picker.innerText(), /Descartada|QWERTY|@/u);
     for (const asset of ['app.mjs', 'logic.mjs', 'ficha.css', 'natas.mjs']) {
-      assert.equal(requests.find(url => url.pathname === `${generic}${asset}`)?.searchParams.get('v'), '20261227a');
+      assert.equal(requests.find(url => url.pathname === `${generic}${asset}`)?.searchParams.get('v'), '20261229a');
     }
   }
   for (const [id, layout] of [['una-ciudad', 'strip'], ['cuadricula', 'grid']]) {

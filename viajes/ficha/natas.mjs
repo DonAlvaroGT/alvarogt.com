@@ -1,31 +1,45 @@
-// Claves de almacenamiento existentes, nunca etiquetas de interfaz.
-const people = new Set(['gusito', 'nacho', 'alvaro', 'molletito']);
+const slots = ['p1', 'p2', 'p3', 'p4'];
 const labelLimit = 32;
 const limit = 500;
-const values = fn => Object.fromEntries([...people.keys()].map(key => [key, fn(key)]));
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const own = (value, key) => record(value) && Object.hasOwn(value, key) ? value[key] : undefined;
+const values = fn => Object.fromEntries(slots.map((slot, index) => [slot, fn(slot, index)]));
 const fail = code => Object.assign(new Error(code), { code });
 
-export function natasLabels(raw) {
-  const labels = raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
-  return Object.fromEntries([...people].map((key, index) => {
-    const value = Object.hasOwn(labels, key) ? labels[key] : null;
+// La correspondencia viene del documento privado; no se infiere de los datos ni de las etiquetas.
+export function natasKeys(raw) {
+  if (!record(raw) || Object.keys(raw).length !== slots.length) return null;
+  const keys = values(slot => own(raw, slot));
+  const fields = Object.values(keys);
+  if (new Set(fields).size !== slots.length || fields.some(field =>
+    typeof field !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/u.test(field) ||
+    ['updatedat', 'constructor', 'prototype'].includes(field))) return null;
+  return keys;
+}
+
+export function natasLabels(raw, keys) {
+  return values((slot, index) => {
+    const value = keys ? own(raw, keys[slot]) : undefined;
     const clean = typeof value === 'string' && value.length <= labelLimit && !/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/u.test(value)
       ? value.normalize('NFKC').trim() : '';
     const valid = clean.length <= labelLimit && /^[\p{L}\p{N}][\p{L}\p{M}\p{N} '’\-]*$/u.test(clean);
-    return [key, valid ? clean : `Participante ${index + 1}`];
-  }));
+    return valid ? clean : `Participante ${index + 1}`;
+  });
 }
 
-function countsFrom(snapshot) {
+function countsFrom(snapshot, keys) {
   if (!snapshot.exists()) return values(() => 0);
   const data = snapshot.data();
-  const counts = values(key => data?.[key]);
+  const counts = values(slot => own(data, keys[slot]));
   if (!Object.values(counts).every(n => Number.isInteger(n) && n >= 0 && n <= limit)) throw fail('invalid-counts');
   return counts;
 }
 
-export function natasStore(api, db, isAuthorized) {
+export function natasStore(api, db, isAuthorized, keyMap) {
+  const keys = natasKeys(keyMap);
+  if (!keys) throw fail('missing-config');
   const ref = api.doc(db, 'viajes_contadores', 'lisboa_natas');
+  const fields = fn => Object.fromEntries(slots.map(slot => [keys[slot], fn(slot)]));
   const checkSession = () => { if (!isAuthorized()) throw fail('unauthenticated'); };
   return {
     watch({ ready, offline, error }) {
@@ -33,25 +47,24 @@ export function natasStore(api, db, isAuthorized) {
       return api.onSnapshot(ref, { includeMetadataChanges: true }, snapshot => {
         if (!isAuthorized() || snapshot.metadata.hasPendingWrites) return;
         if (snapshot.metadata.fromCache) { offline(); return; }
-        try { ready(countsFrom(snapshot)); } catch (cause) { error(cause); }
+        try { ready(countsFrom(snapshot, keys)); } catch (cause) { error(cause); }
       }, error);
     },
     change(key, delta) {
-      if (!(people.has(key) && (delta === 1 || delta === -1)) && !(key === 'all' && delta === 1)) throw fail('invalid-action');
+      if (!(slots.includes(key) && (delta === 1 || delta === -1)) && !(key === 'all' && delta === 1)) throw fail('invalid-action');
       checkSession();
       return api.runTransaction(db, async tx => {
         checkSession();
         const snapshot = await tx.get(ref);
-        const counts = countsFrom(snapshot);
+        const counts = countsFrom(snapshot, keys);
         checkSession();
         const steps = values(person => key === 'all' || person === key ? delta : 0);
-        if ([...people.keys()].some(person => counts[person] + steps[person] < 0 ||
-          counts[person] + steps[person] > limit)) throw fail('count-limit');
+        if (slots.some(slot => counts[slot] + steps[slot] < 0 || counts[slot] + steps[slot] > limit)) throw fail('count-limit');
         if (!snapshot.exists()) {
-          tx.set(ref, { ...steps, updatedAt: api.serverTimestamp() });
+          tx.set(ref, { ...fields(slot => steps[slot]), updatedAt: api.serverTimestamp() });
         } else {
           // Avoid stale absolute values being rejected by Rules before the SDK can retry a conflict.
-          tx.set(ref, { ...values(person => api.increment(steps[person])), updatedAt: api.serverTimestamp() }, { merge: true });
+          tx.set(ref, { ...fields(slot => api.increment(steps[slot])), updatedAt: api.serverTimestamp() }, { merge: true });
         }
       });
     }
@@ -60,6 +73,7 @@ export function natasStore(api, db, isAuthorized) {
 
 export function natasMessage(error) {
   switch (error?.code) {
+    case 'missing-config': return 'El contador está pendiente de configuración.';
     case 'permission-denied': return 'Sin permiso para el contador. Puede que la regla aún no esté publicada.';
     case 'unauthenticated': return 'Sin sesión de Firebase para el contador.';
     case 'unavailable':
@@ -97,7 +111,7 @@ export function mountNatas(card, openStore, labels) {
   const controls = [];
   let stop, store, counts, busy = false, disposed = false, generation = 0;
   let connected = false, error, loading = true;
-  for (const key of people) {
+  for (const key of slots) {
     const name = labels[key];
     const row = el('li');
     const num = el('span', '—', 'natas-number');
@@ -122,7 +136,7 @@ export function mountNatas(card, openStore, labels) {
     total.textContent = counts ? `Total: ${Object.values(counts).reduce((a, n) => a + n, 0)}` : '';
     status.textContent = busy ? 'Guardando…' : offline ? 'Sin conexión con el contador.' : error ? natasMessage(error) :
       loading ? 'Cargando contador…' : connected ? '' : 'Sin conexión con el contador.';
-    retry.hidden = busy || (connected && !error) || (loading && !offline);
+    retry.hidden = busy || (connected && !error) || (loading && !offline) || error?.code === 'missing-config';
     retry.disabled = offline;
     standalone.hidden = error?.code !== 'unauthenticated' || view.parent === view;
   }

@@ -377,31 +377,49 @@ test('natas exige la bandera booleana y el ID Lisboa; no proyecta identidades ni
   assert.deepEqual(selectTrip(doc({ ...legacy, ficha: { activa: true } }), 'lisboa').extras, {});
 });
 
+const keys = { p1: 'campo_1', p2: 'campo_2', p3: 'campo_3', p4: 'campo_4' };
+
 test('natas: las etiquetas privadas se proyectan solo para Lisboa activa y solo por clave propia', () => {
-  const defaults = { gusito: 'Participante 1', nacho: 'Participante 2', alvaro: 'Participante 3', molletito: 'Participante 4' };
-  function read(labels, legacy = false, natas = true, id = 'lisboa') {
-    const ficha = { activa: true, extras: { natas }, etiquetas_natas: labels, dias: [{ fecha: inicio, tipo: 'llegada', plan: 'Paseo' }] };
+  const defaults = { p1: 'Participante 1', p2: 'Participante 2', p3: 'Participante 3', p4: 'Participante 4' };
+  function read(labels, legacy = false, natas = true, id = 'lisboa', claves_natas = keys) {
+    const ficha = { activa: true, extras: { natas }, claves_natas, etiquetas_natas: labels,
+      dias: [{ fecha: inicio, tipo: 'llegada', plan: 'Paseo' }] };
     return selectTrip(doc({ id, inicio, fin, [legacy ? 'ficha_lisboa' : 'ficha']: ficha }), id);
   }
   for (const legacy of [false, true]) {
     for (const value of [undefined, null, [], 'Cometa', 1]) assert.deepEqual(read(value, legacy).natasLabels, defaults);
-    const labels = Object.assign(Object.create({ molletito: 'Heredada' }), JSON.parse(
-      '{"gusito":"  Brújula  ","nacho":"<img src=x>","alvaro":"  Cometa 2  ","__proto__":"Ignorada","sobra":"Ignorada"}'));
+    const labels = Object.assign(Object.create({ campo_4: 'Heredada' }), JSON.parse(
+      '{"campo_1":"  Brújula  ","campo_2":"<img src=x>","campo_3":"  Cometa 2  ","__proto__":"Ignorada","sobra":"Ignorada"}'));
     const projected = read(labels, legacy);
-    assert.deepEqual(projected.natasLabels, { ...defaults, gusito: 'Brújula', alvaro: 'Cometa 2' });
-    assert.doesNotMatch(textoDia(projected, projected.dias[0]), /Brújula|Cometa|Participante/u);
+    assert.deepEqual(projected.natasLabels, { ...defaults, p1: 'Brújula', p3: 'Cometa 2' });
+    assert.deepEqual(projected.natasKeys, keys);
+    assert.doesNotMatch(textoDia(projected, projected.dias[0]), /Brújula|Cometa|Participante|campo_/u);
     for (const invalid of ['', '   ', true, {}, ['Cometa'], 'A'.repeat(33), 'ﷺ'.repeat(9), 'A\n', 'A\u202e', 'A\u034f', 'https://example.test', '＜b＞']) {
-      assert.deepEqual(read({ gusito: invalid }, legacy).natasLabels, defaults);
+      assert.deepEqual(read({ campo_1: invalid }, legacy).natasLabels, defaults);
     }
-    assert.equal(read({ gusito: 'A'.repeat(32) }, legacy).natasLabels.gusito, 'A'.repeat(32));
+    assert.equal(read({ campo_1: 'A'.repeat(32) }, legacy).natasLabels.p1, 'A'.repeat(32));
     assert.equal(read(labels, legacy, false).natasLabels, undefined);
+    assert.equal(read(labels, legacy, false).natasKeys, undefined);
+    const pending = read(labels, legacy, true, 'lisboa', null);
+    assert.equal(pending.natasKeys, null);
+    assert.deepEqual(pending.natasLabels, defaults);
   }
-  assert.equal(read({ gusito: 'Cometa' }, false, true, 'india').natasLabels, undefined);
+  assert.equal(read({ campo_1: 'Cometa' }, false, true, 'india').natasLabels, undefined);
+  assert.equal(read({ campo_1: 'Cometa' }, false, true, 'india').natasKeys, undefined);
+});
+
+test('natas: un mapa ausente, incompleto, duplicado o inseguro falla antes de abrir el SDK', () => {
+  const api = { doc: () => assert.fail('No debe abrir el SDK con configuración inválida') };
+  for (const invalid of [undefined, null, [], { p1: keys.p1 }, { ...keys, p5: 'campo_5' },
+    { ...keys, p2: keys.p1 }, Object.assign(Object.create({ p4: keys.p4 }), { p1: keys.p1, p2: keys.p2, p3: keys.p3, otra: 'extra' }),
+    ...['', 'a.b', 'a\n', ' x', 'updatedAt', '__proto__', 'constructor', 'prototype', 'a'.repeat(65), 2].map(p4 => ({ ...keys, p4 }))]) {
+    assert.throws(() => natasStore(api, {}, () => true, invalid), { code: 'missing-config' });
+  }
 });
 
 test('natas: suscripción solo confirmada y transacción reintentada con la versión más reciente', async () => {
   const path = 'viajes_contadores/lisboa_natas', db = {}, timestamp = Symbol('serverTimestamp');
-  const zero = { gusito: 0, nacho: 0, alvaro: 0, molletito: 0 };
+  const zero = { campo_1: 0, campo_2: 0, campo_3: 0, campo_4: 0 };
   const snapshot = (data, metadata = {}) => ({ exists: () => !!data, data: () => data, metadata });
   const attempts = [], commits = [], events = [];
   let allowed = true, saved, notify, watchError, concurrent;
@@ -429,31 +447,35 @@ test('natas: suscripción solo confirmada y transacción reintentada con la vers
       saved = attempts.at(-1);
       commits.push(saved);
     }, increment: increment => ({ increment }), serverTimestamp: () => timestamp
-  }, db, () => allowed);
+  }, db, () => allowed, { p4: keys.p4, p2: keys.p2, p3: keys.p3, p1: keys.p1 });
   const unsubscribe = store.watch({ ready: next => events.push(next), offline: () => events.push('offline'),
     error: cause => events.push(natasMessage(cause)) });
   notify(snapshot(null, { fromCache: true }));
   notify(snapshot(zero, { hasPendingWrites: true }));
-  notify(snapshot({ ...zero, gusito: '0' }));
+  notify(snapshot({ ...zero, campo_1: '0' }));
   notify(snapshot({ ...zero, identidad: 'no admitir' }));
   watchError({ code: 'permission-denied' });
   unsubscribe();
-  assert.deepEqual(events, ['offline', 'El contador tiene datos no válidos.', zero,
+  assert.deepEqual(events, ['offline', 'El contador tiene datos no válidos.', { p1: 0, p2: 0, p3: 0, p4: 0 },
     'Sin permiso para el contador. Puede que la regla aún no esté publicada.', 'unsubscribe']);
-  await assert.rejects(() => store.change('gusito', -1), { code: 'count-limit' });
-  await store.change('gusito', 1);
-  assert.deepEqual(saved, { ...zero, gusito: 1, updatedAt: timestamp });
-  await store.change('gusito', -1);
+  await assert.rejects(() => store.change('p1', -1), { code: 'count-limit' });
+  await store.change('p1', 1);
+  assert.deepEqual(saved, { ...zero, campo_1: 1, updatedAt: timestamp });
+  await store.change('p1', -1);
   assert.deepEqual(saved, { ...zero, updatedAt: timestamp });
-  concurrent = { ...zero, nacho: 1 };
+  concurrent = { ...zero, campo_2: 1 };
   await store.change('all', 1);
-  assert.deepEqual(attempts.at(-2), { gusito: 1, nacho: 1, alvaro: 1, molletito: 1, updatedAt: timestamp });
-  assert.deepEqual(saved, { gusito: 1, nacho: 2, alvaro: 1, molletito: 1, updatedAt: timestamp });
-  saved = { ...zero, molletito: 500 };
+  assert.deepEqual(attempts.at(-2), { campo_1: 1, campo_2: 1, campo_3: 1, campo_4: 1, updatedAt: timestamp });
+  assert.deepEqual(saved, { campo_1: 1, campo_2: 2, campo_3: 1, campo_4: 1, updatedAt: timestamp });
+  saved = { ...zero, campo_4: 500 };
   await assert.rejects(() => store.change('all', 1), { code: 'count-limit' });
+  saved = { p1: 4, p2: 3, p3: 2, p4: 1 };
+  await assert.rejects(() => store.change('p1', 1), { code: 'invalid-counts' });
+  assert.deepEqual(saved, { p1: 4, p2: 3, p3: 2, p4: 1 });
+  assert.throws(() => store.change('campo_1', 1), { code: 'invalid-action' });
   assert.throws(() => store.change('participantes', 1), { code: 'invalid-action' });
   allowed = false;
-  assert.throws(() => store.change('nacho', 1), { code: 'unauthenticated' });
+  assert.throws(() => store.change('p2', 1), { code: 'unauthenticated' });
   assert.equal(commits.length, 3);
 });
 

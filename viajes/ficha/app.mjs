@@ -1,4 +1,4 @@
-import { address, adjacentDays, dayPickerLayout, hotelCoversNight, isTodayMode, legacyRoute, mapsHref, resolveTrip, routeTrip, selectDay, showDayCities, todayPath } from './logic.mjs?v=20261227a';
+import { address, adjacentDays, dayPickerLayout, hotelCoversNight, isTodayMode, legacyRoute, mapsHref, resolveTrip, routeTrip, selectDay, showDayCities, todayPath } from './logic.mjs?v=20261229a';
 import { clockText, madridDifference, sameOffset, sortSchedule } from './clock.mjs?v=20261221f';
 import { claimedCasaToken, parentCasa, readTravelDoc } from '../access.mjs?v=20261221';
 import { createViajesGoogle } from '../google-access.mjs?v=20261220e';
@@ -6,7 +6,7 @@ import { applyHeroTheme, mountShell } from './shell.mjs?v=20261225a';
 import { compartir, compartirHoy, detallesDia, textoDia } from './compartir.mjs?v=20261225a';
 import { airportMilestone, FLIGHTAWARE, flightCountdown, flightLine, FR24, needsConfirm } from './flight.mjs?v=20261221f';
 import { fetchForecast, weatherResult } from './weather.mjs?v=20261221f';
-import { mountNatas, natasStore } from './natas.mjs?v=20261227a';
+import { mountNatas, natasStore } from './natas.mjs?v=20261229a';
 
 mountShell();
 const $ = selector => document.querySelector(selector);
@@ -27,7 +27,8 @@ const currentSession = () => parentAccess()?.email ?? googleUser;
 const currentId = () => routeTrip(location.pathname, location.search);
 const unavailable = 'Guía no disponible.';
 
-async function openNatas(session) {
+async function openNatas(session, keys) {
+  if (!keys) throw Object.assign(new Error('missing-config'), { code: 'missing-config' });
   const active = () => currentId() === 'lisboa' && session === currentSession();
   const noSession = () => Object.assign(new Error('Firebase Auth'), { code: 'unauthenticated' });
   if (!active()) throw noSession();
@@ -36,13 +37,13 @@ async function openNatas(session) {
     const bridge = () => active() && window.parent.__casaAuth?.boardFirestore?.();
     const sdk = bridge();
     if (!sdk) throw noSession();
-    return natasStore(sdk.api, sdk.firestore, () => bridge()?.firestore === sdk.firestore);
+    return natasStore(sdk.api, sdk.firestore, () => bridge()?.firestore === sdk.firestore, keys);
   }
   const authorized = () => active() && authService?.currentUser === session;
   if (!authorized()) throw noSession();
   const sdk = await import('https://www.gstatic.com/firebasejs/12.1.0/firebase-firestore.js');
   if (!authorized()) throw noSession();
-  return natasStore(sdk, sdk.getFirestore(firebaseApp), authorized);
+  return natasStore(sdk, sdk.getFirestore(firebaseApp), authorized, keys);
 }
 
 async function readTrip(session, id, signal) {
@@ -554,7 +555,7 @@ function render(data, session) {
   }
   sections.hidden = !sections.childElementCount;
   app.replaceChildren(view);
-  if (natas) stopNatas = mountNatas(natas, () => openNatas(session), data.natasLabels);
+  if (natas) stopNatas = mountNatas(natas, () => openNatas(session, data.natasKeys), data.natasLabels);
 }
 
 function showGate(message) {
