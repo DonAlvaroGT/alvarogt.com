@@ -83,15 +83,16 @@ function fichaRequests(page) {
   return requests;
 }
 
-function assertFreshAssets(requests, assets) {
+const fichaAssetVersions = {
+  'app.mjs': '20261229c', 'logic.mjs': '20261229c', 'ficha.css': '20261229c',
+  'shell.mjs': '20261225a', 'compartir.mjs': '20261225a',
+  'clock.mjs': '20261221f', 'flight.mjs': '20261221f', 'weather.mjs': '20261221f'
+};
+function assertFreshAssets(requests, assets = Object.keys(fichaAssetVersions)) {
   for (const asset of assets) {
     const urls = requests.filter(url => url.pathname === `${generic}${asset}`);
     assert.ok(urls.length, `Se pidió ${asset}`);
-    for (const url of urls) {
-      const version = url.searchParams.get('v');
-      assert.match(version ?? '', /^\d{8}[a-z]+$/u, `Versión explícita: ${asset}`);
-      assert.notEqual(version, '20261221d', `No se reutiliza la versión servida anterior: ${asset}`);
-    }
+    for (const url of urls) assert.deepEqual(url.searchParams.getAll('v'), [fichaAssetVersions[asset]], `Versión de ${asset}`);
   }
 }
 
@@ -266,6 +267,72 @@ test('móvil: relojes vivos, tiempo por día, vuelo programado y resumen por por
 
   assert.deepEqual(weatherCalls.map(u => [u.searchParams.get('latitude'), u.searchParams.get('timezone')]),
     [['3', 'Asia/Kolkata'], ['1', 'Asia/Kolkata']]);
+});
+
+test('móvil: A continuación solo en Hoy del viaje, cambia de evento sin repintar la tarjeta', async t => {
+  const start = new Date(`${date}T18:25:00Z`);
+  const { page, calls } = await mobile(t, { timezoneId: 'America/Los_Angeles', sharedDoc: doc(trip('papel', 'Agenda de papel', {
+    activa: true, tz: 'Asia/Kolkata', dias: [
+      { fecha: date, plan: 'Plan del museo', imagen: azul, horarios: [
+        { hora: '20:27', zona: 'madrid', actividad: 'Paseo &copy;' }, { hora: '23:56', actividad: '<img src=x>' }
+      ] }, { fecha: next, plan: 'Plan del jardín', horarios: [{ hora: '00:02', actividad: 'Abrir jardín' }] }
+    ], reservas: [{ tipo: 'comida', nombre: 'Mesa del Lago', fecha: date, hora: '23:59' }],
+    vuelos: [{ codigo: 'ZZ42', fecha: date, salida: `${date}T19:28+01:00`, llegada: `${next}T01:00+01:00` }]
+  })) });
+  await page.clock.install({ time: new Date(+start - 1000) });
+  await page.clock.pauseAt(start);
+  await page.setViewportSize({ width: 320, height: 900 });
+  const block = page.locator('[data-field="a-continuacion"]');
+  const countdown = block.locator('.next-event-countdown');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const advance = () => page.clock.fastForward(60_000);
+  await page.goto(guide('papel'));
+  await block.getByRole('heading', { name: 'A continuación', exact: true }).waitFor();
+  assert.equal(await block.locator('time').textContent(), '20:27');
+  assert.equal(await block.locator('time').getAttribute('datetime'), `${date}T18:27:00.000Z`);
+  assert.match(await block.innerText(), /20:27 \(hora de Madrid\) · Paseo &copy;/u);
+  assert.equal(await countdown.textContent(), 'Faltan 2 min');
+  assert.equal(await page.locator('.day-content > :first-child').getAttribute('data-field'), 'a-continuacion');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+  await button('Siguiente').click();
+  await matchText(page, '.day-content', 'Plan del jardín');
+  assert.equal(await block.count(), 0);
+  await button('Anterior').click();
+  await matchText(page, '#today-title', 'Hoy');
+  await block.waitFor();
+  await button('Hoy automático').click();
+  const image = page.getByRole('img', { name: azul.alt });
+  await image.waitFor({ state: 'visible' });
+  const src = await image.getAttribute('src');
+  await page.evaluate(() => {
+    window.agendaNodes = ['.next-event', '[data-field="plan"]', '[data-field="vuelos"]', '.day-image']
+      .map(selector => [selector, document.querySelector(selector)]);
+  });
+  await advance();
+  assert.equal(await countdown.textContent(), 'Faltan 1 min');
+  await advance();
+  assert.match(await block.innerText(), /19:28 \(UTC\+01:00\) · Salida del vuelo ZZ42/u);
+  assert.equal(await countdown.textContent(), 'Faltan 1 min');
+  await advance();
+  assert.match(await block.innerText(), /23:59 · Comida · Mesa del Lago/u);
+  assert.equal(await countdown.textContent(), 'Faltan 1 min');
+  assert.ok(await page.evaluate(() => window.agendaNodes.every(([selector, node]) => node === document.querySelector(selector))));
+  await advance();
+  assert.equal(await block.count(), 0);
+  assert.equal(await image.getAttribute('src'), src);
+  assert.ok(await page.evaluate(() => window.agendaNodes.slice(1).every(([selector, node]) => node === document.querySelector(selector))));
+  await advance();
+  await matchText(page, '.day-content', 'Plan del jardín');
+  assert.match(await block.innerText(), /00:02 · Abrir jardín/u);
+  assert.equal(await countdown.textContent(), 'Faltan 2 min');
+  await button('Anterior').click();
+  await matchText(page, '.day-content', 'Plan del museo');
+  assert.equal(await block.count(), 0);
+  await button('Hoy automático').click();
+  await matchText(page, '.day-content', 'Plan del jardín');
+  assert.equal(await countdown.textContent(), 'Faltan 2 min');
+  assert.deepEqual(calls, ['viajes']);
 });
 
 function imageDocs() {
@@ -462,7 +529,7 @@ test('móvil: Lisboa conserva su URL, fecha y tipos legacy; no permite cambiar d
   await page.goto(`${origin}${legacy}?fecha=${next}`);
   await matchText(page, '.day-content', 'Puente de prueba');
   await assertLisboaBanner(page, t);
-  assertFreshAssets(requests, ['ficha.css', 'app.mjs', 'logic.mjs', 'shell.mjs']);
+  assertFreshAssets(requests);
   assert.match(await page.locator('.today-date').innerText(), /Belém/);
   assert.equal(new URL(page.url()).pathname, legacy);
   assert.equal(await page.locator('.day-choice').nth(1).getAttribute('aria-pressed'), 'true');
@@ -528,9 +595,7 @@ test('Lisboa legacy: carga sin contador ni SDK Firestore y conserva Compartir ho
     await matchText(page, '[data-card="util"]', 'Lleva las entradas en la app.');
     assert.equal(await page.locator('#natas, [data-card="natas"], a[href="#natas"]').count(), 0);
     assert.equal(await page.getByText('Contador de natas', { exact: true }).count(), 0);
-    for (const asset of ['app.mjs', 'logic.mjs', 'ficha.css']) {
-      assert.equal(assets.find(request => request.pathname === `${generic}${asset}`)?.searchParams.get('v'), '20261229b');
-    }
+    assertFreshAssets(assets);
     for (const width of [320, 393]) {
       await page.setViewportSize({ width, height: 900 });
       const share = page.getByRole('button', { name: 'Compartir hoy', exact: true });
@@ -589,13 +654,13 @@ test('móvil: el resumen autenticado enlaza solo guías activas y no consulta Ca
   assert.deepEqual(links, [`${generic}?viaje=lisboa`, `${generic}?viaje=papel`]);
   assert.ok((await page.evaluate(() => window.mockFirestoreReads)).every(path => path === 'casa_json/viajes'));
   assert.deepEqual(calls, []);
-  assertFreshAssets(requests, ['logic.mjs']);
+  assertFreshAssets(requests, ['logic.mjs', 'clock.mjs']);
   requests.length = 0;
   await page.locator(`a[href="${generic}?viaje=lisboa"]`).click();
   await matchText(page, '.hero h1', 'Lisboa ficticia');
   assert.equal(page.url(), guide('lisboa'));
   await assertLisboaBanner(page, t);
-  assertFreshAssets(requests, ['ficha.css', 'app.mjs', 'logic.mjs', 'shell.mjs']);
+  assertFreshAssets(requests);
   assert.deepEqual(calls, ['viajes']);
 });
 
@@ -853,9 +918,7 @@ test('ciudades solo en tira multiciudad, con etiquetas seguras en ficha común y
     assert.deepEqual(await picker.locator('.day-city').allTextContents(), ['Villa de Papel', 'Lago Verde', 'Bahía Azul', 'Puerto de Papel']);
     assert.equal(await picker.getByRole('button', { name: /Llegada · Villa de Papel/u }).count(), 1);
     assert.doesNotMatch(await picker.innerText(), /Descartada|QWERTY|@/u);
-    for (const asset of ['app.mjs', 'logic.mjs', 'ficha.css']) {
-      assert.equal(requests.find(url => url.pathname === `${generic}${asset}`)?.searchParams.get('v'), '20261229b');
-    }
+    assertFreshAssets(requests);
   }
   for (const [id, layout] of [['una-ciudad', 'strip'], ['cuadricula', 'grid']]) {
     await page.goto(guide(id));

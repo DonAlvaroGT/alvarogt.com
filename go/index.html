@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex,nofollow">
   <title>G.O.</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32" type="image/x-icon">
-  <!-- go-build: 20261222a -->
+  <!-- go-build: 20261229a -->
   <style>
     :root {
       color-scheme: light;
@@ -140,15 +140,22 @@
     #recetario form label, .receta-campos label { display:grid; margin:.5rem 0; gap:.25rem; min-width:0; }
     #recetario textarea { width:100%; min-height:7rem; resize:vertical; }
     #recetario select, #recetario input:not([type=checkbox]), #recetario textarea, #recetario button,
-    .recetas-dia button {
+    .recetas-dia button, .mover-plan input, .mover-plan select {
       min-height:44px; font:inherit; min-width:0; max-width:100%; padding:.5rem .75rem;
       border:1px solid var(--line); border-radius:.65rem; background:var(--paper); color:var(--navy);
     }
     #recetario button, .recetas-dia button { cursor:pointer; font-weight:600; }
-    #recetario button:disabled { opacity:.65; cursor:default; }
+    #recetario button:disabled, .recetas-dia button:disabled { opacity:.65; cursor:default; }
     #recetario button[aria-pressed=true] { background:var(--navy); color:var(--paper); border-color:var(--navy); }
     #recetario a, .recetas-dia a { display:flex; align-items:center; min-height:44px; color:var(--navy); }
     .recetas-dia a { overflow-wrap:anywhere; }
+    .receta-dia-fila { display:flex; flex-wrap:wrap; gap:.25rem .5rem; align-items:center; }
+    .receta-dia-fila a { min-width:0; }
+    .mover-plan { margin:.25rem 0 .65rem; padding:.5rem; background:var(--sky); border-radius:.65rem; }
+    .mover-plan .receta-campos label { flex-basis:7rem; margin:0; }
+    .mover-plan .receta-acciones { margin-top:.5rem; }
+    .mover-plan p { margin:.5rem 0 0; color:var(--ink-soft); }
+    .mover-plan p:empty { margin:0; }
     .receta-resultados a { padding:.55rem .75rem; background:var(--paper); border-radius:.65rem; border:1px solid var(--line); }
     .receta-ficha, .receta-resultados, .receta-bloque { display:grid; gap:.65rem; min-width:0; }
     .receta-ficha { gap:.9rem; }
@@ -211,7 +218,7 @@
   </div>
 <script src="/pie.js?v=20260930b"></script>
 <script type="module">
-  import { recetario } from './recetas.mjs?v=20261222a';
+  import { recetario } from './recetas.mjs?v=20261229a';
   import { tripOn, tripLineText, tripSoon, tripSoonTitle } from './trip_line.mjs?v=20261215a';
   import { menuDelDia } from './comedor.mjs?v=20260929a';
   import { formatPublicado } from './stamp.mjs?v=20260929a';

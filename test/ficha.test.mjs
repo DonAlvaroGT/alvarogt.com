@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { claimedCasaToken, parentCasa, readTravelDoc, viajeCasaToken } from '../viajes/access.mjs';
 import { civilInstant, clockText, madridDifference, sameOffset, sortSchedule, timeZone } from '../viajes/ficha/clock.mjs';
-import { address, adjacentDays, dayPickerLayout, guideLinks, hotelCoversNight, mapsHref, resolveTrip, routeTrip, selectDay, selectTrip, showDayCities } from '../viajes/ficha/logic.mjs';
+import { address, adjacentDays, dayPickerLayout, eventosDia, guideLinks, hotelCoversNight, mapsHref, proximoEvento, resolveTrip, routeTrip, selectDay, selectTrip, showDayCities } from '../viajes/ficha/logic.mjs';
 import { applyHeroTheme } from '../viajes/ficha/shell.mjs';
 import { airportMilestone, FLIGHTAWARE, flightCountdown, flightLine, FR24, needsConfirm } from '../viajes/ficha/flight.mjs';
 import { fetchForecast, forecastText, weatherResult } from '../viajes/ficha/weather.mjs';
@@ -99,6 +99,77 @@ test('relojes: destinos con horas distintas, iguales con otra zona, y medianoche
   assert.equal(sameOffset('Asia/Kolkata', 'Europe/Madrid', now), false);
   assert.equal(sameOffset('Europe/Madrid', 'Europe/Paris', now), true);
   assert.equal(civilInstant('Europe/Madrid', '2032-10-31', '02:30'), null);
+});
+
+test('A continuación: horarios, reservas y solo salidas comparados por instante, con empates estables', () => {
+  const ficha = { activa: true, tz: 'Asia/Kolkata', dias: [{ fecha: inicio, plan: 'Paseo ~08:00', horarios: [
+    { hora: '08:00', zona: 'madrid', actividad: 'Llamar a casa' }, { hora: '09:00', zona: 'viaje', actividad: 'Abrir jardín' },
+    { hora: '09:00', actividad: 'Abrir portón' }, { hora: '~09:01', actividad: 'Hora aproximada' },
+    { hora: '24:00', actividad: 'Hora inválida' }, { hora: '09:01', zona: 'UTC', actividad: 'Zona inválida' },
+    { hora: '09:01', actividad: '<img src=x>' }
+  ] }], reservas: [
+    { tipo: 'comida', nombre: 'Mesa de papel', fecha: inicio, hora: '09:00', hasta: '18:00' },
+    { tipo: 'visita', nombre: 'Museo de papel', fecha: inicio, hasta: '10:00' },
+    { tipo: 'visita', nombre: 'Otra fecha', fecha: fin, hora: '10:00' },
+    { tipo: 'visita', nombre: 'Sin fecha', hora: '10:00' },
+    { tipo: 'hotel', nombre: 'Hotel de papel', fecha_entrada: inicio, hora_entrada: '10:00' },
+    { tipo: 'parking', fecha_entrega: inicio, entrega: '10:00' }
+  ], vuelos: [
+    { codigo: 'ZZ1', salida: `${inicio}T00:30-03:00`, llegada: `${inicio}T18:00-03:00`, antelacion_min: 60 },
+    { codigo: 'ZZ2', fecha: inicio, salida: `${inicio}T09:00+02:00`, tz_origen: 'America/New_York' },
+    { codigo: 'ZZ3', fecha: inicio, salida: { hora: '14:15', tz: 'Asia/Kathmandu' } },
+    { codigo: 'ZZ4', salida: `${inicio}T09:00Z`, tz_origen: 'Zona/Inválida' },
+    { codigo: 'ZZ5', fecha: inicio, salida: { hora: '18:00' }, llegada: `${inicio}T18:30Z` },
+    { codigo: 'ZZ6', fecha: inicio, salida: `${inicio}T10:00` },
+    { codigo: 'ZZ7', salida: `${fin}T10:00Z` },
+    { codigo: 'ZZ8', salida: { aeropuerto: 'AAA', hora: '17:00' }, llegada: { aeropuerto: 'BBB', hora: '18:00' } }
+  ] };
+  const data = selectTrip(doc(trip('papel', { ficha })), 'papel');
+  const [dia] = data.dias, before = structuredClone(data);
+  const eventos = eventosDia(data, dia, detallesDia(data, inicio));
+  assert.deepEqual(eventos.map(({ titulo, hora, zona, instante }) => [titulo, hora, zona, new Date(instante).toISOString()]), [
+    ['Abrir jardín', '09:00', null, `${inicio}T03:30:00.000Z`],
+    ['Abrir portón', '09:00', null, `${inicio}T03:30:00.000Z`],
+    ['Comida · Mesa de papel', '09:00', null, `${inicio}T03:30:00.000Z`],
+    ['Salida del vuelo ZZ1', '00:30', 'UTC-03:00', `${inicio}T03:30:00.000Z`],
+    ['Llamar a casa', '08:00', 'hora de Madrid', `${inicio}T06:00:00.000Z`],
+    ['Salida del vuelo ZZ2', '03:00', 'America/New_York', `${inicio}T07:00:00.000Z`],
+    ['Salida del vuelo ZZ3', '14:15', 'Asia/Kathmandu', `${inicio}T08:30:00.000Z`],
+    ['Salida del vuelo ZZ4', '09:00', 'UTC', `${inicio}T09:00:00.000Z`]
+  ]);
+  assert.deepEqual(data, before);
+  assert.equal(proximoEvento(eventos, new Date(`${inicio}T03:29:59.999Z`)), eventos[0]);
+  assert.equal(proximoEvento(eventos, new Date(`${inicio}T03:30:00Z`)), eventos[4]);
+  assert.equal(proximoEvento(eventos, new Date(`${inicio}T09:00:00Z`)), null);
+  assert.equal(proximoEvento([], new Date(`${inicio}T03:30:00Z`)), null);
+});
+
+test('A continuación: Madrid por defecto, Lisboa legado y sin inventar horas en saltos o pliegues', () => {
+  const horarios = [{ hora: '00:15', actividad: 'Paseo' }, { hora: '00:30', zona: 'madrid', actividad: 'Llamada' }];
+  const fechas = [inicio, '2032-03-28', '2032-10-31'];
+  for (const tz of [undefined, 'Zona/Inválida']) {
+    const data = selectTrip(doc(trip('papel', { ficha: { activa: true, tz, dias: [{ fecha: inicio, horarios }] } })), 'papel');
+    assert.deepEqual(eventosDia(data, data.dias[0], detallesDia(data, inicio)).map(e => e.instante),
+      ['2032-04-03T22:15:00.000Z', '2032-04-03T22:30:00.000Z']);
+    assert.equal(selectDay(data, '?viaje=papel', new Date('2032-04-03T22:00Z')).hoy, inicio);
+  }
+  const lisboa = selectTrip(doc({ id: 'lisboa', inicio, fin, ficha_lisboa: {
+    dias: [{ fecha: inicio, tipo: 'llegada', horarios: [{ ...horarios[0], zona: 'lisboa' }, horarios[1]] }]
+  } }), 'lisboa');
+  assert.deepEqual(eventosDia(lisboa, lisboa.dias[0], detallesDia(lisboa, inicio)).map(e => e.instante),
+    ['2032-04-03T22:30:00.000Z', '2032-04-03T23:15:00.000Z']);
+  for (const fecha of fechas.slice(1)) {
+    const ficha = { activa: true, tz: 'Europe/Madrid', dias: [{ fecha, horarios: [{ hora: '02:30', actividad: 'Llamada' }] }],
+      reservas: [{ fecha, tipo: 'visita', nombre: 'Jardín', hora: '02:45' }],
+      vuelos: [{ fecha, codigo: 'ZZ1', salida: { hora: '02:30', tz: 'Europe/Madrid' } },
+        { fecha, codigo: 'ZZ2', salida: `${fecha}T02:30+01:00`, tz_origen: 'Europe/Madrid' }] };
+    const data = selectTrip(doc(trip('papel', { inicio: fecha, fin: fecha, ficha })), 'papel');
+    assert.deepEqual(eventosDia(data, data.dias[0], detallesDia(data, fecha)).map(e => e.instante), [`${fecha}T02:30+01:00`]);
+  }
+  const data = selectTrip(doc(trip('papel', { ficha: { activa: true, reservas: [{ fecha: inicio, tipo: 'visita', nombre: 'Jardín', hora: '09:00' }] } })), 'papel');
+  assert.equal(data.dias.length, 0);
+  assert.equal(eventosDia(data, { fecha: inicio }, detallesDia(data, inicio))[0].instante, `${inicio}T07:00:00.000Z`);
+  assert.deepEqual(eventosDia(data, { fecha: '2032-02-31' }, detallesDia(data, inicio)), []);
 });
 
 test('tiempo: prioridad de coordenadas, solo se envían números y huso, y vuelta al texto guardado', async () => {

@@ -6,14 +6,18 @@ import { chromium, devices } from 'playwright-core';
 const origin = 'http://127.0.0.1:48239';
 const root = new URL('../../', import.meta.url);
 const sdk = 'https://www.gstatic.com/firebasejs/12.1.0/';
-const rest = 'https://firestore.googleapis.com/v1/projects/demo-go/databases/(default)/documents/';
+const documents = 'projects/demo-go/databases/(default)/documents';
+const rest = `https://firestore.googleapis.com/v1/${documents}/`;
+const commitUrl = rest.slice(0,-1) + ':commit';
 const storage = 'https://firebasestorage.googleapis.com/v0/b/demo-go.appspot.com/o/go_recipe_photos%2Fmain%2F0?alt=media';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jB+8AAAAASUVORK5CYII=', 'base64');
 const today = '2030-12-31', tomorrow = '2031-01-01', afterTomorrow = '2031-01-02';
+const legacyKey = `${today}_main`;
+const mealKey = (date,slot,id = 'main') => `${date}~${slot}~${id}`;
 const title = 'Pollo al limón';
 const printed = `${title}\n\nIngredientes\nPollo\nVerduras\n\nPreparación\nCalentar el horno\nRemover`;
 const headers = {'access-control-allow-origin':origin, 'access-control-allow-headers':'authorization,content-type',
-  'access-control-allow-methods':'GET,PATCH,DELETE,OPTIONS'};
+  'access-control-allow-methods':'GET,PATCH,POST,DELETE,OPTIONS'};
 const assets = new Map([
   ['/go/', 'go/index.html'], ['/pie.js','pie.js'], ['/favicon.ico','favicon.ico'],
   ...['recetas','trip_line','comedor','stamp','ropa','tiempo','reglas','fechas','vista','compartir']
@@ -31,7 +35,7 @@ const sdkModules = {
     export const getAuth=()=>service, setPersistence=async()=>{}, browserLocalPersistence={};
     export class GoogleAuthProvider {setCustomParameters(){}}
     export const onAuthStateChanged=(s,f)=>{callback=f; f(null)};
-    export const signInWithPopup=async()=>callback(service.currentUser={uid:'demo',displayName:'Demo',getIdToken:async()=>'mock-token'});
+    export const signInWithPopup=async()=>callback(service.currentUser={uid:'demo',displayName:'Demo',getIdToken:async()=>window.mockIdToken?.() ?? 'mock-token'});
     export const signOut=async()=>callback(service.currentUser=null);`,
   'firebase-firestore.js': `export const getFirestore=()=>({}), doc=(...args)=>args;
     export const getDoc=async path=>({exists:()=>true,data:()=>({body:JSON.stringify(
@@ -55,11 +59,13 @@ async function open(t, {route = 'recetas/main', wake = 'ok', embedded = false, p
       ['old',recipe('old','Thermomix antigua','Agua','Mezclar',{archived:{booleanValue:true}})]
     ]),
     go_recipe_plans:new Map([
-      ['legacy',plan('legacy',today,'main')], ['past',plan('past','2030-12-30','main','comida')],
-      ['future',plan('future',afterTomorrow,'main','cena')]
+      [legacyKey,plan(legacyKey,today,'main')],
+      [mealKey('2030-12-30','comida'),plan(mealKey('2030-12-30','comida'),'2030-12-30','main','comida')],
+      [mealKey(afterTomorrow,'cena'),plan(mealKey(afterTomorrow,'cena'),afterTomorrow,'main','cena')]
     ])
   };
   const reads = [], writes = [], errors = [], versions = [], unexpected = [];
+  const commit = {collision:'ALREADY_EXISTS'};
   const fail = async (request, info) => {
     unexpected.push(`${request.method()} ${request.url()} (${info})`);
   };
@@ -89,6 +95,27 @@ async function open(t, {route = 'recetas/main', wake = 'ok', embedded = false, p
       reads.push('photo');
       return r.fulfill({body:png, contentType:'image/png', headers});
     }
+    if (req.url() === commitUrl && method === 'POST' && req.headers().authorization === 'Bearer mock-token') {
+      const payload = req.postDataJSON();
+      writes.push({method,url:req.url(),payload});
+      const [create,remove] = payload.writes || [];
+      const prefix = `${documents}/go_recipe_plans/`;
+      const key = name => name?.startsWith(prefix) ? name.slice(prefix.length) : null;
+      const destination = key(create?.update?.name), source = key(remove?.delete);
+      if (payload.writes?.length !== 2 || !destination || !source || destination === source ||
+          create.currentDocument?.exists !== false || remove.currentDocument?.exists !== true) {
+        await fail(req,'commit sin las dos precondiciones');
+        return json({},400);
+      }
+      if (commit.error) return json({error:{status:commit.error}},503);
+      const table = docs.go_recipe_plans;
+      if (table.has(destination)) return json({error:{status:commit.collision}},commit.collision === 'ALREADY_EXISTS' ? 409 : 400);
+      if (!table.has(source)) return json({error:{status:'FAILED_PRECONDITION'}},400);
+      table.set(destination,{...create.update,name:`go_recipe_plans/${destination}`});
+      table.delete(source);
+      await commit.beforeReply?.();
+      return json({writeResults:[{},{}],commitTime:'2031-01-01T00:00:00Z'});
+    }
     if (req.url().startsWith(rest) && req.headers().authorization === 'Bearer mock-token') {
       const [collection,key] = req.url().slice(rest.length).split('?')[0].split('/').map(decodeURIComponent);
       if (Object.hasOwn(docs,collection)) {
@@ -98,6 +125,10 @@ async function open(t, {route = 'recetas/main', wake = 'ok', embedded = false, p
           if (denied) return json({},403);
           if (plansError && collection === 'go_recipe_plans' && reads.filter(x=>x===collection).length === 1) return json({},503);
           return json({documents:[...table.values()]});
+        }
+        if (method === 'GET' && key) {
+          reads.push(`${collection}/${key}`);
+          return table.has(key) ? json(table.get(key)) : json({},404);
         }
         if (method === 'DELETE' && key) {
           writes.push({method,collection,key});
@@ -170,7 +201,7 @@ async function open(t, {route = 'recetas/main', wake = 'ok', embedded = false, p
     assert.deepEqual(errors,[]);
     assert.ok(versions.length && versions.every(v => /^\d{8}[a-z]$/u.test(v) && v !== '20261215'));
   });
-  return {page,view,login,reads,writes,panel:view.locator('#recetario')};
+  return {page,view,login,reads,writes,commit,plans:docs.go_recipe_plans,panel:view.locator('#recetario')};
 }
 
 const button = (view, name) => view.getByRole('button',{name,exact:true});
@@ -299,6 +330,232 @@ test('plan: salto de año en Madrid, historial local, retry, turnos, planes lega
   await panel.getByRole('link',{name:'Volver a recetas'}).click();
   await panel.getByRole('link',{name:'Pescado de prueba'}).click();
   await visible(summary.filter({hasText:'No se ha planificado todavía.'}));
+});
+
+const dayCard = (view, date) => view.locator(`article[data-date="${date}"]`);
+const moveButton = (card, slot) => button(card,`Mover ${title} · ${slot}`);
+const moveDate = form => form.getByLabel('Fecha',{exact:true});
+const moveSlot = form => form.getByRole('combobox',{name:'Turno'});
+async function openMove(card, slot = 'Sin turno') {
+  await moveButton(card,slot).click();
+  return card.getByRole('form',{name:`Mover ${title} · ${slot}`});
+}
+const occupied = 'Ese destino ya tiene el mismo plato.';
+const notMoved = 'No se pudo mover el plato. Vuelve a intentarlo.';
+const setPlan = (table, date, slot, id = 'main') => {
+  const key = mealKey(date,slot,id);
+  table.set(key,plan(key,date,id,slot));
+  return key;
+};
+
+test('Mover en móvil: traslada un plan legado y permite cambiar solo el turno; no pasa a Compartir ni Copiar', async t => {
+  const {page,panel,login,writes,reads,plans} = await open(t,{route:''});
+  const unrelated = setPlan(plans,tomorrow,'cena','side');
+  await login();
+  const from = dayCard(page,today), to = dayCard(page,tomorrow);
+  const form = await openMove(from);
+  assert.equal(await moveButton(from,'Sin turno').getAttribute('aria-expanded'),'true');
+  assert.equal(await moveButton(from,'Sin turno').locator('xpath=preceding-sibling::*[1]').textContent(),'Quitar');
+  const date = moveDate(form), slot = moveSlot(form);
+  assert.equal(await date.inputValue(),today);
+  for (const [label, expected] of [['Pasado',afterTomorrow],['Hoy',today],['Mañana',tomorrow]]) {
+    await button(form,label).click();
+    assert.equal(await date.inputValue(),expected);
+  }
+  await slot.selectOption('cena');
+  await fit(page,'.recetas-dia :is(button,input,select,a)');
+  await button(page,'Compartir').click();
+  await page.waitForFunction(() => typeof window.shared === 'string');
+  assert.match(await page.evaluate(() => window.shared),/Actividad de prueba/u);
+  assert.doesNotMatch(await page.evaluate(() => window.shared),/Mover|Guardar|Pollo|Ingredientes/u);
+  assert.deepEqual(writes,[]);
+  await button(form,'Guardar').click();
+  await visible(moveButton(to,'Cena'));
+  await hidden(moveButton(from,'Sin turno'));
+  const firstDestination = mealKey(tomorrow,'cena');
+  const path = `${documents}/go_recipe_plans/`;
+  assert.deepEqual(writes,[{method:'POST',url:commitUrl,payload:{writes:[
+    {update:{name:path + firstDestination,fields:fields({date:tomorrow,recipeId:'main',slot:'cena'})},currentDocument:{exists:false}},
+    {delete:path + legacyKey,currentDocument:{exists:true}}
+  ]}}]);
+  assert.equal(plans.has(legacyKey),false);
+  assert.equal(plans.has(unrelated),true);
+  const second = await openMove(to,'Cena');
+  assert.equal(await moveDate(second).inputValue(),tomorrow);
+  assert.equal(await moveSlot(second).inputValue(),'cena');
+  await moveSlot(second).selectOption('comida');
+  await button(second,'Guardar').click();
+  await visible(moveButton(to,'Comida'));
+  await hidden(moveButton(to,'Cena'));
+  assert.deepEqual(writes[1].payload.writes.map(write => write.update?.name || write.delete),[
+    path + mealKey(tomorrow,'comida'), path + firstDestination
+  ]);
+  assert.equal(reads.filter(read => read === 'go_recipe_plans').length,1);
+  await to.getByRole('link',{name:title,exact:true}).click();
+  await visible(panel.locator('.receta-resumen').filter({hasText:'Próxima: 1 de enero de 2031'}));
+  await button(panel,'Copiar receta').click();
+  await visible(panel.getByText('Copiada',{exact:true}));
+  assert.deepEqual(await page.evaluate(() => clip.texts),[printed]);
+  assert.equal(await panel.locator('.mover-plan').count(),0);
+});
+
+test('Mover no escribe al cancelar, con fecha o turno inválidos, al mismo sitio o a un duplicado cargado', async t => {
+  const {page,login,writes,plans} = await open(t,{route:''});
+  setPlan(plans,today,'comida');
+  setPlan(plans,tomorrow,'cena');
+  await visible(page.locator('#gate'));
+  assert.equal(await page.getByRole('button',{name:/^Mover /u}).count(),0);
+  await login();
+  const card = dayCard(page,today);
+  const form = await openMove(card,'Comida');
+  const save = button(form,'Guardar'), status = form.getByRole('status');
+  const date = moveDate(form), slot = moveSlot(form);
+  await save.click();
+  await visible(status.filter({hasText:'El plato ya está en esa fecha y turno.'}));
+  await date.fill('');
+  await save.click();
+  await visible(status.filter({hasText:'Elige una fecha y un turno válidos.'}));
+  await date.fill(tomorrow);
+  await slot.evaluate(select => { select.selectedIndex = -1; });
+  await save.click();
+  await visible(status.filter({hasText:'Elige una fecha y un turno válidos.'}));
+  await slot.selectOption('cena');
+  await save.click();
+  await visible(status.filter({hasText:occupied}));
+  await button(form,'Cancelar').click();
+  await hidden(form);
+  assert.equal(await moveButton(card,'Comida').evaluate(button => document.activeElement === button),true);
+  assert.equal(await moveButton(card,'Comida').getAttribute('aria-expanded'),'false');
+  assert.deepEqual(writes,[]);
+  assert.equal(plans.has(mealKey(today,'comida')),true);
+  assert.equal(plans.has(mealKey(tomorrow,'cena')),true);
+});
+
+test('Mover avisa de un destino ocupado en otro cliente y no borra el origen ni sobrescribe', async t => {
+  for (const collision of ['ALREADY_EXISTS','FAILED_PRECONDITION']) {
+    const {page,login,reads,writes,plans,commit} = await open(t,{route:''});
+    commit.collision = collision;
+    await login();
+    const card = dayCard(page,today);
+    const form = await openMove(card);
+    const key = mealKey(tomorrow,'cena');
+    const concurrent = {...plan(key,tomorrow,'main','cena'),updateTime:'2031-01-01T12:00:00Z'};
+    plans.set(key,concurrent);
+    await button(form,'Mañana').click();
+    await moveSlot(form).selectOption('cena');
+    await button(form,'Guardar').click();
+    await visible(form.getByRole('status').filter({hasText:occupied}));
+    await visible(card.getByRole('link',{name:title,exact:true}));
+    assert.deepEqual(writes.map(write => write.method),['POST']);
+    assert.equal(plans.has(legacyKey),true);
+    assert.strictEqual(plans.get(key),concurrent);
+    assert.equal(reads.includes(`go_recipe_plans/${key}`),collision === 'FAILED_PRECONDITION');
+  }
+});
+
+test('Mover conserva el plato y el formulario ante un fallo; si falta el origen no crea destino', async t => {
+  const {page,login,writes,plans,commit} = await open(t,{route:''});
+  await login();
+  const card = dayCard(page,today), to = dayCard(page,tomorrow);
+  const form = await openMove(card);
+  const key = mealKey(tomorrow,'comida');
+  const original = plans.get(legacyKey);
+  commit.error = 'UNAVAILABLE';
+  await moveDate(form).fill(tomorrow);
+  const save = button(form,'Guardar');
+  await save.click();
+  await visible(form.getByRole('status').filter({hasText:notMoved}));
+  await visible(card.getByRole('link',{name:title,exact:true}));
+  assert.strictEqual(plans.get(legacyKey),original);
+  assert.equal(plans.has(key),false);
+  assert.equal(await moveDate(form).inputValue(),tomorrow);
+  delete commit.error;
+  plans.delete(legacyKey);
+  await save.click();
+  await visible(form.getByRole('status').filter({hasText:notMoved}));
+  assert.equal(plans.has(key),false);
+  plans.set(legacyKey,original);
+  await save.click();
+  await visible(moveButton(to,'Comida'));
+  assert.deepEqual(writes.map(write => write.method),['POST','POST','POST']);
+});
+
+test('Mover no envía el commit tras cambiar de sesión mientras espera el ID token', async t => {
+  const {page,login,writes,plans} = await open(t,{route:''});
+  await login();
+  const form = await openMove(dayCard(page,today));
+  await button(form,'Mañana').click();
+  await page.evaluate(endpoint => {
+    window.mockIdToken = () => new Promise(resolve => {
+      delete window.mockIdToken;
+      window.releaseIdToken = resolve;
+    });
+    const originalFetch = window.fetch;
+    window.commitAttempts = 0;
+    window.fetch = (...args) => {
+      if (args[0] === endpoint) window.commitAttempts++;
+      return originalFetch(...args);
+    };
+  },commitUrl);
+  await button(form,'Guardar').click();
+  await page.waitForFunction(() => typeof window.releaseIdToken === 'function');
+  await page.locator('#google-sign-out').click();
+  await visible(page.locator('#gate'));
+  await login();
+  await visible(moveButton(dayCard(page,today),'Sin turno'));
+  assert.equal(await page.evaluate(async () => {
+    window.releaseIdToken('mock-token');
+    await new Promise(resolve => setTimeout(resolve,0));
+    return window.commitAttempts;
+  }),0);
+  assert.deepEqual(writes,[]);
+  assert.equal(plans.has(legacyKey),true);
+  assert.equal(await form.count(),0);
+});
+
+test('Mover ignora una respuesta tardía de commit en la nueva sesión', {timeout:15000}, async t => {
+  const {page,login,writes,plans,commit} = await open(t,{route:''});
+  await login();
+  const card = dayCard(page,today), to = dayCard(page,tomorrow);
+  const form = await openMove(card), original = plans.get(legacyKey);
+  let markReceived, releaseReply;
+  const received = new Promise(resolve => { markReceived = resolve; });
+  const heldReply = new Promise(resolve => { releaseReply = resolve; });
+  t.after(() => releaseReply());
+  commit.beforeReply = () => { markReceived(); return heldReply; };
+  await page.evaluate(endpoint => {
+    const originalFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await originalFetch(...args);
+      if (response.url === endpoint) {
+        const parse = response.json.bind(response);
+        response.json = async () => {
+          const value = await parse();
+          setTimeout(() => { window.commitDelivered = true; },0);
+          return value;
+        };
+      }
+      return response;
+    };
+  },commitUrl);
+  await button(form,'Mañana').click();
+  await button(form,'Guardar').click();
+  await received;
+  assert.equal(await button(form,'Guardar').isDisabled(),true);
+  await visible(card.getByRole('link',{name:title,exact:true}));
+  await page.locator('#google-sign-out').click();
+  await visible(page.locator('#gate'));
+  // El nuevo listado ve una edición ficticia posterior al commit, antes de entregar su respuesta.
+  plans.set(legacyKey,original);
+  plans.delete(mealKey(tomorrow,'comida'));
+  await login();
+  await visible(moveButton(card,'Sin turno'));
+  releaseReply();
+  await page.waitForFunction(() => window.commitDelivered === true);
+  await visible(moveButton(card,'Sin turno'));
+  assert.equal(await moveButton(to,'Comida').count(),0);
+  assert.equal(await form.count(),0);
+  assert.deepEqual(writes.map(write => write.method),['POST']);
 });
 
 test('Wake Lock: visibilitychange, salida de ficha, cambiar vista y logout', async t => {

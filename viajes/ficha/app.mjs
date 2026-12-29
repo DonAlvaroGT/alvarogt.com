@@ -1,4 +1,4 @@
-import { address, adjacentDays, dayPickerLayout, hotelCoversNight, isTodayMode, legacyRoute, mapsHref, resolveTrip, routeTrip, selectDay, showDayCities, todayPath } from './logic.mjs?v=20261229b';
+import { address, adjacentDays, dayPickerLayout, eventosDia, hotelCoversNight, isTodayMode, legacyRoute, mapsHref, proximoEvento, resolveTrip, routeTrip, selectDay, showDayCities, todayPath } from './logic.mjs?v=20261229c';
 import { clockText, madridDifference, sameOffset, sortSchedule } from './clock.mjs?v=20261221f';
 import { claimedCasaToken, parentCasa, readTravelDoc } from '../access.mjs?v=20261221';
 import { createViajesGoogle } from '../google-access.mjs?v=20261220e';
@@ -251,6 +251,28 @@ function flightItem(flight, timers) {
 function updateText(node, value) {
   if (node.textContent !== value) node.textContent = value;
 }
+function nextEventTimer(content, eventos) {
+  const section = el('section', null, 'day-section next-event');
+  section.dataset.field = 'a-continuacion';
+  const detail = el('p'), hora = el('time'), zona = el('span'), titulo = el('span');
+  const countdown = el('p', null, 'next-event-countdown');
+  detail.append(hora, zona, ' · ', titulo);
+  section.append(el('h3', 'A continuación'), detail, countdown);
+  let current;
+  return now => {
+    const evento = proximoEvento(eventos, now);
+    if (!evento) { section.remove(); return; }
+    if (evento !== current) {
+      current = evento;
+      hora.dateTime = evento.instante;
+      updateText(hora, evento.hora);
+      updateText(zona, evento.zona ? ` (${evento.zona})` : '');
+      updateText(titulo, evento.titulo);
+    }
+    updateText(countdown, flightCountdown(evento.instante, null, now));
+    if (!section.parentNode) content.prepend(section);
+  };
+}
 function liveClocks(view, data) {
   const local = view.querySelector('.clock-local'), destination = view.querySelector('.clock-destination');
   return now => {
@@ -394,18 +416,23 @@ function dayPicker(view, data) {
     if (dia) date.append(` · ${dia.tipo}`);
     stopDayImage?.();
     content.replaceChildren();
-    const { vuelos, reservas } = detallesDia(data, fecha);
+    const detalles = detallesDia(data, fecha);
+    const { vuelos, reservas } = detalles;
+    if (isToday) {
+      const eventos = eventosDia(data, dia ?? { fecha }, detalles);
+      if (eventos.length) timers.push(nextEventTimer(content, eventos));
+    }
     if (vuelos.length) {
       const ul = el('ul');
       ul.append(...vuelos.map(flight => flightItem(flight, timers)));
       daySection(content, 'Vuelos', 'vuelos', ul);
-      timers.forEach(tick => tick(now));
     }
     weather.hidden = !dia;
     updateText(weather, dia ? weatherText ?? 'Previsión no disponible' : '');
     daySections(content, dia, hotels.filter(hotel => hotelCoversNight(hotel, fecha)), reservas, data.tz, fecha);
     stopDayImage = showDayImage(content, dia?.imagen);
     if (!content.childElementCount) content.append(el('p', 'No hay detalles para este día.'));
+    timers.forEach(tick => tick(now));
     const coords = dia?.coords ?? data.coords;
     if (dia && coords && fecha >= hoy) {
       weatherRequest = new AbortController();
